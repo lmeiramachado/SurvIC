@@ -1,0 +1,64 @@
+$passoptions.latex()$
+\documentclass[11pt,a4paper,oneside,openany]{book}
+\PassOptionsToPackage{protrusion=false}{microtype}
+\usepackage{xcolor}
+\usepackage[$for(geometry)$$geometry$$sep$,$endfor$]{geometry}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{$secnumdepth$}
+$fonts.latex()$
+$font-settings.latex()$
+$common.latex()$
+$for(header-includes)$
+$header-includes$
+$endfor$
+$after-header-includes.latex()$
+\input{guide-style.tex}
+$hypersetup.latex()$
+\hyphenation{REMIT}
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\thispagestyle{empty}
+\color{SurvInk}
+\vspace*{29mm}
+{\color{SurvTeal}\rule{25mm}{1pt}}%
+\hspace{2mm}{\color{SurvClay}\rule{9mm}{1pt}}\par
+\vspace{14mm}
+{\raggedright\bfseries\color{SurvTeal}%
+ \fontsize{51}{56}\selectfont $package-name$\par}
+\vspace{1mm}
+{\raggedright\bfseries\fontsize{30}{35}\selectfont User Guide\par}
+\vspace{7mm}
+{\raggedright\Large $subtitle$\par}
+\vspace{15mm}
+{\large $for(author)$$author$\par{}$endfor$}
+\vspace{8mm}
+{\color{SurvClay} $release-label$\par}
+\vfill
+\noindent\hfill
+\begingroup
+\unitlength=1mm
+\begin{picture}(66,26)
+  \linethickness{0.65pt}
+  \color{SurvTeal}
+  \qbezier(1,24)(14,24)(27,17)
+  \qbezier(27,17)(45,6)(65,4)
+  \color{SurvClay}
+  \put(1,23){\line(1,0){10}}
+  \put(11,23){\line(0,-1){5}}
+  \put(11,18){\line(1,0){12}}
+  \put(23,18){\line(0,-1){5}}
+  \put(23,13){\line(1,0){13}}
+  \put(36,13){\line(0,-1){5}}
+  \put(36,8){\line(1,0){14}}
+  \put(50,8){\line(0,-1){6}}
+  \put(50,2){\line(1,0){15}}
+\end{picture}
+\endgroup\par
+\vspace{14mm}
+{\color{SurvTeal}\rule{\textwidth}{0.55pt}\par}
+\end{titlepage}
+\frontmatter
+\hypersetup{pageanchor=true}
+$body$
+\end{document}

@@ -1,0 +1,7 @@
+/_site/
+/.Rhistory
+/.RData
+/.Renviron
+/.Rproj.user/
+/*.Rcheck/
+/SurvIC_*.tar.gz

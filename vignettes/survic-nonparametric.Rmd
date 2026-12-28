@@ -1,0 +1,735 @@
+---
+title: "Nonparametric Survival Estimation and Comparison"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    self_contained: true
+    mathjax: null
+    pandoc_args: ["--mathml"]
+    fig_width: 6.4
+    fig_height: 3.4
+vignette: >
+  %\VignetteIndexEntry{Nonparametric Survival Estimation and Comparison}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(fig.retina = 2, out.width = "100%")
+```
+
+## Introduction
+
+When an event is detected only at an inspection, its exact time can
+remain unknown. This guide shows how to estimate and compare survival
+distributions from the observed intervals directly. It starts with one
+distribution, then examines separate groups and survival conditional on
+age. The examples distinguish what the intervals allow us to estimate
+from the conventions used to draw or summarize a curve.
+
+The breast cosmesis data illustrate the clinical workflow when
+**MLEcens** is available. The fictional `bcSynthetic` cohort supplies the
+age and tumour-grade examples, and provides a fallback for the clinical
+workflow. [Getting Started with SurvIC](survic-introduction.html#example-datasets)
+describes the variables and the four forms of observation.
+
+## The Turnbull estimator
+
+The Turnbull estimator maximizes the likelihood of the observed
+intervals without specifying a parametric event-time distribution
+(Turnbull, 1976). For a finite interval `(L, R]`, the likelihood
+contribution is `P(L < T ≤ R) = S(L) − S(R)`. Here
+`S(t) = P(T > t)`. An exact observation identifies the event time;
+left and right censoring identify an upper or lower bound respectively.
+
+Interpreting the fit as an event-time distribution requires a suitably
+noninformative observation and censoring process. For example, among
+people with the same observed history, a return visit triggered by
+unrecorded symptoms can make the inspection times informative about
+when the event occurred.
+
+The estimator finds support regions and assigns fitted probability mass
+to them. If a region is compatible with the same observations throughout
+its length, those observations provide no information about how its mass
+is distributed *within* the region. A fitted mass of 0.20 in a region can
+therefore be informative even when the location of that 0.20 is
+unresolved. Assigning the whole mass to an endpoint or spreading it
+uniformly within the region is a separate choice.
+
+## Marginal survival estimation
+
+Prepare one row per subject. In the breast cosmesis data, recode the
+upper limit `100` to `Inf` and label the two treatment groups. The
+response measures months to breast retraction (Finkelstein and Wolfe,
+1985). With no MLEcens installation, use days to fictional recurrence
+and the two simulated hormone therapy groups.
+
+```{r data}
+library(SurvIC)
+data("bcSynthetic", package = "SurvIC")
+has_cosmesis <- requireNamespace("MLEcens", quietly = TRUE)
+if (has_cosmesis) {
+  example_data <- new.env()
+  data("cosmesis", package = "MLEcens", envir = example_data)
+  raw <- example_data$cosmesis
+  observed <- data.frame(
+    left = raw[, "x1"],
+    right = ifelse(raw[, "x2"] == 100, Inf, raw[, "x2"]),
+    group = factor(raw[, "tr"], levels = c(0, 1),
+                   labels = c("Radiotherapy", "Radiotherapy + chemotherapy"))
+  )
+  units <- "months"
+  report_time <- 24
+} else {
+  observed <- transform(
+    bcSynthetic, group = factor(hormone, levels = c("no", "yes"),
+                                labels = c("No hormone therapy",
+                                           "Hormone therapy"))
+  )
+  units <- "days"
+  report_time <- 1200
+}
+```
+
+Both examples use a known time origin of zero. Fit the marginal
+distribution with `turnbull()`. A finite interval denotes `(L, R]`;
+exact observations have equal finite endpoints. For left censoring use
+`-Inf` or `NA` as the lower endpoint, and for right censoring use
+`Inf` or `NA` as the upper endpoint.
+
+```{r marginal-fit}
+marginal <- with(observed, turnbull(left, right, time_origin = 0))
+print(marginal)
+marginal_summary <- summary(marginal)
+c(iterations = marginal_summary$iterations,
+  kkt_residual = signif(marginal_summary$kkt_residual, 3))
+```
+
+`print()` gives the censoring counts, support size and convergence
+status. `summary()` provides the support and fitted masses together
+with numerical diagnostics. The KKT residual measures how closely the
+fit meets the optimizer's maximum-likelihood conditions. Here the fit
+converged. If a fit reaches its iteration limit, check its status and
+residual before interpreting the estimates. Convergence alone provides
+no information about where events fall inside a support region.
+
+```{r marginal-curve, fig.cap=if (has_cosmesis) "Figure 1. Marginal Turnbull step curve for time to breast retraction." else "Figure 1. Marginal Turnbull step curve for recurrence in the synthetic cohort.", fig.alt="A downward step curve showing the fitted event-free probability over follow-up."}
+plot(marginal, type = "step", col = "#006B72", lwd = 2, las = 1,
+     xlab = paste0("Follow-up (", units, ")"))
+```
+
+Figure 1 shows a decline in the estimated event-free probability.
+The displayed jump locations follow the step convention described below.
+The pooled curve summarizes the analysed sample across its observed
+groups.
+
+## Identification limits and curve representations
+
+Use the same fitted masses to examine three displays. `type = "bounds"`
+gives the lowest and highest pointwise survival limits compatible with
+the fitted regions and masses. For the lower limit, count the masses of
+regions lying wholly after the query time. For the upper limit, count
+those with any possible event time after it. These limits are
+conditional on the fit. A confidence interval instead describes
+sampling uncertainty, and would address a different question.
+
+The step convention puts a region's mass at its included finite right
+endpoint. The linear convention spreads the mass uniformly over a
+bounded region. Both preserve point masses. A region can produce an
+undefined conventional value, for example when it is unbounded and
+its mass could contribute on either side of the query time. Within a
+bounded region the linear display therefore assigns the same probability
+to subintervals of equal length. The fitted data determine the total
+regional mass. Uniform allocation within the region is a convention
+that leaves the identification limits unchanged.
+
+The following six observations illustrate the distinction. The two
+interval categories are `(2, 3]` and `(4, 5]`, with exact observations
+at 1 and 6. The same small dataset will be used later for enumeration.
+
+```{r small-example}
+toy <- data.frame(left = c(1, 2, 2, 4, 4, 6),
+                  right = c(1, 3, 3, 5, 5, 6),
+                  group = factor(rep(c("A", "B"), each = 3)))
+toy_fit <- with(toy, turnbull(left, right, time_origin = 0))
+```
+
+```{r conventions, fig.height=3.2, fig.cap="Figure 2. Three representations of the same four fitted masses. In the bounds panel a solid line gives the lower limit and a dashed line the upper limit. Filled points mark endpoint values and open circles mark excluded one-sided limits.", fig.alt="Three panels show bounds, a step representation, and a linear representation of the same fit. The bounds differ inside the two non-point regions and agree at their endpoints."}
+old_par <- par(mfrow = c(1, 3), mar = c(4, 2.8, 2, 0.8), oma = c(0, 1.7, 0, 0))
+for (kind in c("bounds", "step", "linear")) {
+  plot(toy_fit, type = kind, xlim = c(0, 6), xlab = "Time",
+       ylab = NULL,
+       main = tools::toTitleCase(kind), col = "#006B72", lwd = 1.6,
+       las = 1, cex.axis = 0.9, show_points = TRUE)
+}
+mtext("Survival probability", side = 2, outer = TRUE, line = 0.2)
+par(old_par)
+```
+
+```{r boundary-values}
+boundary <- as.data.frame(surv_at(toy_fit, c(2, 2.5, 3), type = "bounds"))
+knitr::kable(boundary, digits = 3, col.names = c("Time", "Lower", "Upper"))
+```
+
+In Figure 2, all mass in `(2, 3]` survives past 2, including at the
+left endpoint itself. None of that mass survives past 3. At 2.5 the
+data allow the mass to be on either side, which explains the gap in
+the table. The step display retains the mass until 3 and the linear
+display distributes it through the interval. Endpoint values use the
+strict definition `T > t`; an open circle marks a one-sided limit
+excluded at that time.
+
+## Group-specific survival estimation
+
+Use `turnbull_by()` to estimate a separate distribution within each
+observed category. The formula can name a categorical column or explicitly
+convert one, such as `factor(grade)`. The primary example keeps `group`
+for the two-group comparison.
+
+```{r grouped-fit}
+by_group <- survival::Surv(left, right, type = "interval2") ~ group
+grouped <- turnbull_by(by_group, data = observed, time_origin = 0)
+print(grouped)
+```
+
+```{r grouped-curve, fig.cap=if (has_cosmesis) "Figure 3. Breast retraction-free survival by treatment in the cosmesis data, using Turnbull step curves." else "Figure 3. Event-free survival by simulated hormone therapy allocation, using Turnbull step curves.", fig.alt="Two step curves display the separate fitted survival distributions. The horizontal axis uses the original follow-up units."}
+plot(grouped, type = "step", col = c("#006B72", "#A34120"),
+     lty = c(1, 2), lwd = 2, legend = "bottomleft", legend_cex = 0.85,
+     las = 1, xlab = paste0("Follow-up (", units, ")"))
+```
+
+```{r grouped-bounds}
+group_labels <- function(fit) {
+  setNames(vapply(fit$groups$categories, function(x) as.character(x[[1L]]), ""),
+           fit$groups$group_id)
+}
+group_limits <- as.data.frame(surv_at(grouped, report_time, type = "bounds"))
+group_names <- unname(group_labels(grouped)[group_limits$group_id])
+knitr::kable(data.frame(Group = group_names,
+                        Time = group_limits$time, Lower = group_limits$lower,
+                        Upper = group_limits$upper), digits = 3)
+```
+
+```{r group-interpretation, include=FALSE}
+if (has_cosmesis) {
+  s <- setNames(100 * group_limits$lower, group_names)
+  group_text <- sprintf(paste(
+    "At month 24 the fitted retraction-free probability is %.1f%% for",
+    "radiotherapy alone and %.1f%% for radiotherapy plus chemotherapy, a",
+    "difference of %.1f percentage points. The identification limits",
+    "coincide at this time."
+  ), s[["Radiotherapy"]], s[["Radiotherapy + chemotherapy"]], -diff(s))
+} else {
+  group_text <- paste("The table evaluates the fictional hormone groups",
+                      "at day 1,200, the first scheduled end of follow-up",
+                      "in the cohort design.")
+}
+```
+
+`r group_text`
+The curves and pointwise limits describe the fitted group distributions.
+A causal interpretation of the clinical contrast would require evidence
+about treatment assignment and the observation process.
+A test of equality also needs a reference distribution under the null
+and appropriate assumptions about observation and follow-up. Late
+separation can depend heavily on the remaining follow-up. For example,
+positive mass in an unbounded region can leave the step curve undefined
+in the tail.
+
+### Display limits by tumour grade
+
+Here `factor(grade)` requests one distribution per grade. SurvIC uses
+the geometry of each fitted group to shade its identification region.
+Each region describes the possible locations of the fitted masses.
+
+```{r grade-bands, fig.cap="Figure 4. Identification regions by tumour grade and the pooled Turnbull step curve in the synthetic cohort.", fig.alt="Three shaded identification regions by tumour grade and a dark pooled step curve."}
+by_grade <- survival::Surv(left, right, type = "interval2") ~ factor(grade)
+grades <- turnbull_by(by_grade, data = bcSynthetic, time_origin = 0)
+plot(grades, type = "bounds", shade = TRUE, lwd = 2,
+     xlim = c(0, 1800), legend = "bottomleft")
+pooled <- with(bcSynthetic, turnbull(left, right, time_origin = 0))
+plot(pooled, add = TRUE, col = "#23272F", lwd = 2)
+graphics::legend("bottomright", "Pooled step curve",
+                 col = "#23272F", lty = 1, lwd = 2, bty = "n")
+```
+
+With `add = TRUE`, the pooled step curve reuses the existing axes.
+It describes the entire cohort using the step convention. The coloured
+regions describe identification within each grade.
+
+## Conditional survival estimation
+
+For the numeric covariate age, the target is
+`S(t | x) = P(T > t | X = x)`. `turnbull_cond()` fits the distribution
+locally at each requested value of `at` using one numeric covariate
+`x`. Observations closer to that target receive greater kernel weight.
+The Epanechnikov kernel is fixed. For a bandwidth `h`, the kernel gives
+zero weight at distances of `h` or greater, and a smoothly decreasing
+weight inside the window. Optional `weights` multiply these local weights.
+
+At target age $x$, let $x_i$ be subject $i$'s age, $b_i$ its base
+weight (one by default), and $K$ the Epanechnikov kernel. The local
+contribution is proportional to $a_i=b_i K((x_i-x)/h)$. When
+the total local weight is positive, the normalized weights are
+$w_i(x)=a_i/\sum_j a_j$. The effective sample size is
+$$
+n_{\mathrm{eff}}(x)=\frac{1}{\sum_i w_i(x)^2}
+                  =\frac{(\sum_i a_i)^2}{\sum_i a_i^2}.
+$$
+
+The second expression is the one used for `diagnostics$n_eff`, with
+common rescaling of the local weights for numerical stability.
+
+The default `bandwidth = "silverman"` uses `stats::bw.nrd0()`.
+`"dpik"` uses `KernSmooth::dpik()` with the Epanechnikov kernel and
+`canonical = FALSE` and requires **KernSmooth**. A positive numeric
+bandwidth gives the radius directly in the covariate's units. These
+selectors use cases with positive base weights and provide one width
+shared by all targets. They come from density estimation and provide
+initial choices that need not be optimal for conditional survival.
+
+The first quartile, median and third quartile of observed ages provide
+three targets across the central range. Compare the default bandwidth
+with a wider, eight-year radius to see what changes when more ages
+contribute.
+
+```{r conditional-fit}
+ages <- as.numeric(quantile(bcSynthetic$age, c(0.25, 0.50, 0.75)))
+local_default <- with(bcSynthetic, turnbull_cond(
+  left, right, x = age, at = ages, time_origin = 0
+))
+local_wide <- with(bcSynthetic, turnbull_cond(
+  left, right, x = age, at = ages, bandwidth = 8, time_origin = 0
+))
+```
+
+```{r conditional-curve, fig.height=3.7, fig.cap="Figure 5. Local Turnbull step curves at the same three ages under Silverman's bandwidth and an eight-year bandwidth. Both panels use the same axes and curve styles. The age legend applies to both panels.", fig.alt="Two panels compare three local survival step curves under a narrow Silverman bandwidth and a wider eight-year bandwidth."}
+old_par <- par(mfrow = c(1, 2), mar = c(2.6, 3.2, 2, 1.4),
+               oma = c(1.7, 1.4, 0, 0))
+local_fits <- setNames(list(local_default, local_wide),
+                      c(sprintf("Silverman (%.2f years)", local_default$bandwidth),
+                        "Eight-year bandwidth"))
+for (i in seq_along(local_fits)) {
+  plot(local_fits[[i]], type = "step", xlim = c(0, 1500), ylim = c(0, 1),
+       col = c("#006B72", "#A34120", "#4C507F"), lty = 1:3, lwd = 2,
+       legend = if (i == 1) "bottomleft" else FALSE, legend_cex = 0.85,
+       las = 1, cex.axis = 0.9, xlab = "", ylab = "", main = names(local_fits)[i])
+}
+mtext("Time since baseline (days)", side = 1, outer = TRUE, line = 0.2)
+mtext("Survival probability", side = 2, outer = TRUE, line = 0.2)
+par(old_par)
+```
+
+```{r bandwidth-sensitivity}
+local_table <- function(fit) {
+  s <- as.data.frame(surv_at(fit, 900, type = "bounds"))
+  d <- fit$diagnostics
+  data.frame(Bandwidth = fit$bandwidth, Age = d$at, Active = d$n_active,
+             Effective = d$n_eff, Lower = s$lower, Upper = s$upper,
+             Converged = d$converged)
+}
+sensitivity <- rbind(local_table(local_default), local_table(local_wide))
+knitr::kable(sensitivity, digits = c(2, 1, 0, 1, 3, 3, 0),
+             caption = "Table 3. Local fits and survival limits at day 900.")
+```
+
+Figure 5 shows the step representatives across follow-up. Table 3 gives
+the day-900 identification limits conditional on each fit.
+`r if (all(sensitivity$Lower == sensitivity$Upper)) "The stored lower and upper limits coincide at this inspection time." else "Use the stored limits to check identification at this inspection time."`
+The default fit
+at the median age is higher than the estimates at the other two ages.
+Widening the bandwidth brings the three probabilities closer together
+and increases the number and effective number of contributing
+observations at all three ages. A narrow window can preserve local
+variation but relies on fewer observations. A broad window can stabilize
+the estimate while averaging over genuine age differences. This
+adjustment smooths in **age**. The lines still use steps on the **time**
+axis. The effective count describes weight concentration and offers
+no direct measure of precision; low counts or empty windows can make
+the local fit uninformative. Interpretation depends on noninformative
+observation and follow-up given the covariate.
+These are age-conditional descriptions of the fictional population.
+The fits use age alone, so the profiles may reflect how grade,
+treatment and other covariates vary with age.
+
+## Survival probabilities and quantiles
+
+`surv_at()` evaluates the chosen representation at requested times.
+For comparing the fictional cohort on a common time scale, evaluate
+day 900 for the full cohort, for each tumour grade and at the three
+age targets. The age rows are local fits and the grade rows are
+separate categorical fits.
+
+```{r probability-table}
+synthetic <- with(bcSynthetic, turnbull(left, right, time_origin = 0))
+grade_formula <- survival::Surv(left, right, type = "interval2") ~ grade
+by_grade <- turnbull_by(grade_formula, data = bcSynthetic, time_origin = 0)
+whole_s <- as.data.frame(surv_at(synthetic, 900, type = "bounds"))
+grade_s <- as.data.frame(surv_at(by_grade, 900, type = "bounds"))
+age_s <- as.data.frame(surv_at(local_default, 900, type = "bounds"))
+profiles <- c("Full cohort",
+              paste("Grade", group_labels(by_grade)[grade_s$group_id]),
+              paste("Age", age_s$at))
+knitr::kable(data.frame(Profile = profiles,
+                        Lower = c(whole_s$lower, grade_s$lower, age_s$lower),
+                        Upper = c(whole_s$upper, grade_s$upper, age_s$upper)),
+             digits = 3, caption = "Survival limits at day 900, synthetic cohort.")
+```
+
+The limits agree at this inspection time for these fits. The grade
+profiles show lower event-free probability for grade 3 in the fictional
+sample. The age profiles estimate separate age-local distributions
+without adjusting for grade or other covariates.
+
+The lower quantile at probability `p` is the earliest time at which
+the distribution function `F(t) = 1 − S(t)` reaches `p`. Estimate
+quantiles directly with `quantile()` so the result handles steps,
+identification limits and undefined portions of a representative curve
+without interpolating from a plotted grid.
+
+```{r quantiles}
+q_toy <- as.data.frame(quantile(toy_fit, probs = 0.10, type = "bounds"))
+q_full <- as.data.frame(quantile(synthetic, probs = c(0.25, 0.5), type = "bounds"))
+q_grade <- as.data.frame(quantile(by_grade, probs = 0.25, type = "bounds"))
+q_age <- as.data.frame(quantile(local_default, probs = 0.5, type = "bounds"))
+
+q_view <- function(x, label) {
+  bounds <- rep(NA_character_, nrow(x))
+  available <- !is.na(x[["lower_attainable"]]) & !is.na(x[["upper_attainable"]])
+  bounds[available] <- with(x[available, ], paste0(
+    ifelse(lower_attainable, "[", "("), lower, ", ", upper,
+    ifelse(upper_attainable, "]", ")")
+  ))
+  data.frame(Profile = label, Probability = x$prob, Point = x$quantile,
+             "Identification set" = bounds, check.names = FALSE)
+}
+knitr::kable(rbind(q_view(q_toy, "Constructed example"),
+                   q_view(q_full, "Full cohort"),
+                   q_view(q_grade, paste(
+                     "Grade", group_labels(by_grade)[q_grade[["group_id"]]]
+                   )),
+                   q_view(q_age, paste("Age", q_age[["at"]]))),
+             digits = 2, caption = "Quantiles in the original time units.")
+```
+
+The first decile in the constructed example falls within the mass at
+the exact time 1, so its lower and upper limits coincide. In the
+fictional cohort, the marginal first-quartile set is
+**`r q_view(q_full[1, ], "Full cohort")[["Identification set"]]`** days. The fields `lower_attainable` and `upper_attainable` specify
+whether the corresponding endpoint is itself compatible with the fitted
+regions and masses. The lower limit can be approached, while the
+upper limit is attainable. The
+median's infinite upper limit means arbitrarily large finite values
+remain compatible with the fit. Under the assumed proper event-time
+distribution the quantile itself is finite.
+A missing point estimate with `set_valued` status signals partial
+identification. Other missing values can indicate an undefined
+representation, numerical uncertainty or a failed local fit; inspect
+the returned status and convergence diagnostics.
+
+## Restricted mean survival time
+
+For nonnegative event times with known origin zero, the restricted
+mean survival time (RMST) at horizon τ is
+RMST(τ) = E[min(T, τ)] = ∫<sub>0</sub><sup>τ</sup> S(t) dt.
+It measures the mean event-free time accumulated by τ and avoids
+extrapolating the unrestricted mean beyond that horizon.
+
+Use day 1,200 in the fictional study, the earliest scheduled end of
+follow-up by design. Here `rmst()` starts at the fitted origin.
+If using a later `start`, the result is an area over that window
+and does not condition on surviving to its start.
+
+```{r rmst-table}
+rm_full <- as.data.frame(rmst(synthetic, tau = 1200, type = "bounds"))
+rm_step <- as.data.frame(rmst(synthetic, tau = 1200, type = "step"))
+rm_linear <- as.data.frame(rmst(synthetic, tau = 1200, type = "linear"))
+rm_grade <- as.data.frame(rmst(by_grade, tau = 1200, type = "bounds"))
+rm_age <- as.data.frame(rmst(local_default, tau = 1200, type = "bounds"))
+grade_rmst_lower <- setNames(
+  rm_grade$lower, group_labels(by_grade)[rm_grade$group_id]
+)
+grade_rmst_upper <- setNames(
+  rm_grade$upper, group_labels(by_grade)[rm_grade$group_id]
+)
+knitr::kable(data.frame(Profile = profiles,
+                        RMST = c(rm_full$rmst, rm_grade$rmst, rm_age$rmst),
+                        Lower = c(rm_full$lower, rm_grade$lower, rm_age$lower),
+                        Upper = c(rm_full$upper, rm_grade$upper, rm_age$upper)),
+             digits = 1, caption = "RMST limits through day 1,200, in days.")
+knitr::kable(data.frame(Representation = c("Bounds", "Step", "Linear"),
+                        RMST = c(rm_full$rmst, rm_step$rmst, rm_linear$rmst),
+                        Lower = rm_full$lower, Upper = rm_full$upper),
+             digits = 1,
+             caption = "Marginal RMST under the three representations.")
+```
+
+The marginal fit places RMST between about `r round(rm_full$lower)` and
+`r round(rm_full$upper)` days. The conventional step and linear values
+in the second table both respect those limits. The step value reaches
+the upper limit because the convention places mass at the right
+endpoint of each bounded region contributing to the area. In the
+fictional cohort the grade 3 fit gives less event-free time than the
+grade 1 fit, even comparing grade 3's upper limit
+(`r round(grade_rmst_upper[["3"]])` days) with grade 1's lower limit
+(`r round(grade_rmst_lower[["1"]])` days). These are descriptive differences
+conditional on the fitted distributions. Even when survival is identified at
+particular inspection times, the area also depends on survival
+*between* them. When the limits leave a range, the point RMST from
+`type = "bounds"` is `NA`. A step or linear RMST can supply a
+conventional value when that representation defines the area.
+
+## Comparing survival distributions
+
+The global null hypothesis is that all groups have the same event-time
+distribution. Under an alternative at least one group differs. The
+three tests use a pooled Turnbull fit and different ways to summarize
+group differences.
+
+| Method | Argument | What the statistic emphasizes |
+|---|---|---|
+| Sun | `"logrank"` | A generalized log-rank contrast, especially useful for ordered differences. Crossing curves can weaken it. |
+| Generalized Wilcoxon | `"wilcoxon"` | A proportional-odds score contrast that typically gives earlier differences more emphasis. |
+| Regional Cramér–von Mises | `"omnibus"` | Squared differences in accumulated conditional probabilities across pooled Turnbull regions, weighted by pooled masses and group sizes. |
+
+Sun (1996) and Fay (1996) give the first two approaches; Fay and Shaw
+(2010) discuss their permutation calibration. The regional statistic
+proposed by SurvIC uses cumulative probabilities on fitted regions,
+so changing the curve convention inside a region leaves the
+statistic unchanged. Differences inside a single unresolved interval
+may remain invisible to all three tests.
+
+Permutation calibration assumes independent subjects and exchangeable
+observed censoring sets under the null, conditional on group sizes.
+Noninformative observation within a group does not ensure this
+condition when visit schedules or follow-up differ across groups.
+For the clinical example, the following calculations illustrate the
+tests; interpreting their p-values requires a substantive assessment
+of those observation processes.
+
+```{r global-tests}
+methods <- c(Sun = "logrank", Wilcoxon = "wilcoxon", "Regional CvM" = "omnibus")
+tests <- lapply(methods, function(m) {
+  survic_test(by_group, data = observed, method = m, time_origin = 0,
+              calibration = "permutation", n_perm = 999L, seed = 421L)
+})
+test_row <- function(z) {
+  data.frame(Statistic = z$statistic, P = z$p.value, Draws = z$permutations,
+             MC_lower = z$monte_carlo$conf.int[1],
+             MC_upper = z$monte_carlo$conf.int[2],
+             Calibration = z$calibration, Status = z$status)
+}
+mc_interval <- function(lower, upper) {
+  paste0("[", sprintf("%.4g", lower), ", ", sprintf("%.4g", upper), "]")
+}
+test_view <- function(x) {
+  data.frame(x[c("Statistic", "P", "Draws")],
+             "MC interval" = mc_interval(x$MC_lower, x$MC_upper),
+             x[c("Calibration", "Status")], check.names = FALSE)
+}
+test_table <- do.call(rbind, lapply(tests, test_row))
+knitr::kable(test_view(test_table), digits = 3,
+             caption = "Global tests on the same data with Monte Carlo calibration.")
+```
+
+The p-values for Sun, Wilcoxon and regional CvM are
+`r paste(sprintf("%.3f", test_table$P), collapse = ", ")`, respectively.
+They differ because the tests quantify group differences in different
+ways. In this example, `r sum(test_table$P < 0.05, na.rm = TRUE)` of the
+`r nrow(test_table)` computed p-values are below 0.05, conditional on the
+permutation assumptions. Assessing relative power would require a
+separate study.
+Compare each statistic to its own permutation distribution and choose
+the analysis before examining its p-value.
+
+With `B` Monte Carlo draws, the reported p-value is
+`(b + 1)/(B + 1)`, where `b` counts statistics at least as extreme as
+the observed one. Here the resolution is
+`r format(1 / (tests[[1]]$permutations + 1), digits = 3)`. The Monte Carlo
+interval estimates uncertainty in the tail probability for the computed
+scores using these same observations. More draws improve that
+resolution and reduce computational uncertainty. Sampling new subjects
+would introduce a separate source of variability.
+
+### Exact enumeration for a small example
+
+The constructed example is small enough to enumerate all assignments
+that preserve group sizes.
+
+```{r exact-test}
+exact <- survic_test(by_group, data = toy, method = "omnibus",
+                     time_origin = 0, calibration = "exact")
+print(exact)
+```
+
+The assignments placing the earlier observations together are as
+extreme as the observed allocation. The certified tail contains
+`r exact$certification$fraction[1]` of
+`r exact$certification$fraction[2]` assignments, giving a p-value
+of `r sprintf("%.2f", exact$p.value)`. Numerical certification concerns the ordering, including
+ties, across assignments. Some cases produce certified bounds instead
+of one value. Sun and Wilcoxon can also give uncertified approximations
+after enumeration; check `certification$status`.
+
+The exact budget is 100,000 assignments and 10,000,000
+assignment-by-subject combinations. Above either limit Sun and
+Wilcoxon stop with a `survic_permutation_budget` error. Regional CvM
+returns `NA` with `status = "certification_unavailable"` and reason
+`"enumeration_budget"`. In larger applications, use `"permutation"`
+and report the draw count and Monte Carlo uncertainty.
+
+### Regional CvM after coarsening observations at a prespecified horizon
+
+The preceding CvM test uses the complete observed intervals. For a
+sensitivity analysis, choose a horizon **before** calculating the tests
+and apply the same CvM test to retrospectively coarsened intervals. Here
+the horizon is two years for the clinical example and 1,200 days for the
+synthetic fallback, the earliest scheduled end of follow-up in its design.
+
+The rule retains events known to have occurred by the horizon. For a
+record whose last negative endpoint is at or after the horizon, it
+retains only the assurance of survival through the horizon. For a
+straddling interval, it keeps the earlier lower endpoint and removes
+the later upper endpoint. The event status at the horizon then remains
+unresolved. For example, with a horizon of 24:
+
+| Complete interval | Coarsened interval | Retained information |
+|---|---|---|
+| (10, 18] | (10, 18] | The event occurred by 18. |
+| (26, 30] | (24, ∞) | The subject remained event-free through 24. |
+| (18, 30] | (18, ∞) | The subject remained event-free through 18. |
+
+This recoding uses the logic of the complete observed interval.
+The negative inspection at 26, for example, establishes survival
+through 24 retrospectively. That information may have been unavailable
+in a prospective analysis at 24.
+
+```{r cvm-window}
+horizon <- if (has_cosmesis) 24 else 1200
+early <- transform(observed, left = pmin(left, horizon),
+                   right = ifelse(right <= horizon, right, Inf))
+stopifnot(all(early$left <= early$right),
+          all(is.finite(early$left) | is.finite(early$right)))
+early_cvm <- survic_test(by_group, data = early, method = "omnibus",
+                         time_origin = 0, calibration = "permutation",
+                         n_perm = 999L, seed = 421L)
+knitr::kable(test_view(test_row(early_cvm)), digits = 3,
+             caption = paste("Regional CvM after coarsening at", horizon, units))
+```
+
+The pooled support and masses are refitted after applying the same
+rule to both groups. A CvM statistic with explicitly restricted
+temporal integration would instead change which regions contribute
+to the statistic on a given fit. The public function has no temporal
+integration argument. If coarsening removes a row's only finite
+endpoint, the example requires additional design information or a
+different valid horizon.
+
+The resulting p-value,
+`r sprintf("%.3f", early_cvm$p.value)`, concerns the coarsened
+comparison. A difference from the full-data p-value cannot by itself
+locate a survival difference in time because recoding changes the
+information and the pooled fit. Permutation calibration still requires
+exchangeability of the observed sets used in the test under the null.
+
+## Multiple pairwise comparisons
+
+The global Sun test on tumour grade asks whether all three fictional
+grade groups have the same distribution. It does not identify which
+pair differs. For pairwise questions, `survic_pairwise()` refits each
+pooled pair and adjusts for the family of three comparisons. Here we use
+the adjustment of Holm (1979), which controls the probability of at least one
+false rejection in the family when the component p-values are valid.
+
+```{r pairwise}
+global_grade <- survic_test(grade_formula, data = bcSynthetic, time_origin = 0,
+                            n_perm = 999L, seed = 422L)
+pairwise_grade <- survic_pairwise(
+  grade_formula, data = bcSynthetic, time_origin = 0,
+  p.adjust.method = "holm", n_perm = 999L, seed = 422L
+)
+pw <- pairwise_grade$table
+pair_mc <- vapply(pairwise_grade$tests, function(fit) fit$monte_carlo$conf.int,
+                  numeric(2))
+pairwise_display <- pw[c("group1", "group2", "statistic", "p.value", "p.adjusted")]
+pairwise_display[["MC interval"]] <- mc_interval(pair_mc[1, ], pair_mc[2, ])
+pairwise_display[["Status"]] <- pw$status
+knitr::kable(pairwise_display,
+             col.names = c("First grade", "Second grade", "Statistic", "Raw p",
+                           "Holm p", "Raw MC interval", "Status"), digits = 3)
+```
+
+The global Monte Carlo p-value is
+`r sprintf("%.3f", global_grade$p.value)`. The rows use different
+pooled fits and are separate comparison questions. Use the adjusted
+column for family-wise decisions. The method also supports
+`"bonferroni"`, `"BH"` and `"none"`. The procedure of Benjamini and
+Hochberg (1995) targets the
+false discovery rate under suitable dependence conditions. Sharing
+subjects across pairs does not establish those conditions.
+
+In this example, `r sum(pw[["p.value"]] == 1 / (pw[["permutations"]] + 1), na.rm = TRUE)`
+raw Monte Carlo p-values reach the minimum `r format(1 / (pw[["permutations"]][1] + 1), digits = 3)`.
+This occurs when no sampled permutation is at least as extreme. The underlying exact tails can
+still differ. The table shows Monte Carlo intervals for the raw
+tails and uses scientific notation when needed so that small positive limits
+remain visible.
+
+An `NA` p-value can mean that the numerical fit, calibration budget
+or certification prevented a point result. The pair still belongs to
+the adjustment family. Inspect `pairwise_grade$tests` and the table's
+status and certification fields. Certified bounds, when available, are
+separate from Monte Carlo intervals and point estimates. In this example
+the raw and adjusted points both come from sampled permutations. The
+fictional grade comparisons illustrate the workflow without providing
+clinical or causal evidence.
+
+## Practical recommendations
+
+| Objective | Function and choice |
+|---|---|
+| Describe one distribution | `turnbull()`. Start with fit diagnostics and show bounds where interval placement matters. |
+| Compare descriptive curves by category | `turnbull_by()`. Use common axes and inspect each group's follow-up. |
+| Describe survival at a numeric covariate value | `turnbull_cond()`. Check a small bandwidth sensitivity and the local counts. |
+| Report survival at predefined times | `surv_at()`. Use bounds to separate identified values from representative curve values. |
+| Estimate an event-time quantile | `quantile()`. Check point, finite interval and unbounded results. |
+| Summarize event-free time before a horizon | `rmst()`. Specify a scientifically justified horizon and examine the identification limits. |
+| Test a global survival question | `survic_test()`. Check exchangeability and choose the statistic first. Use enough draws for the required p-value resolution. |
+| Compare several pairs | `survic_pairwise()`. Define the family before testing and choose its multiplicity adjustment. |
+
+Intervals can leave some summaries only partially identified, and sparse
+follow-up makes late summaries especially sensitive to support. Numerical
+convergence and permutation calibration have separate diagnostics.
+[Getting Started with SurvIC](survic-introduction.html#preparing-interval-censored-data)
+reviews input conventions. [Regression Models for Interval-Censored Data](survic-regression.html)
+uses covariate models to estimate conditional survival.
+[Imputation of Interval-Censored Survival Times](survic-imputation.html#marginal-turnbull-imputation)
+shows how to reuse fitted Turnbull distributions with observed windows.
+
+## References
+
+- Turnbull, B. W. (1976). The empirical distribution function with
+  arbitrarily grouped, censored and truncated data. *Journal of the Royal
+  Statistical Society, Series B*, 38(3), 290–295.
+  [DOI](https://doi.org/10.1111/j.2517-6161.1976.tb01597.x).
+- Finkelstein, D. M., and Wolfe, R. A. (1985). A semiparametric model for
+  regression analysis of interval-censored failure time data.
+  *Biometrics*, 41(4), 933–945. [DOI](https://doi.org/10.2307/2530965).
+- Sun, J. (1996). A non-parametric test for interval-censored failure time
+  data with application to AIDS studies. *Statistics in Medicine*,
+  15(13), 1387–1395.
+  [DOI](https://doi.org/10.1002/%28SICI%291097-0258%2819960715%2915%3A13%3C1387%3A%3AAID-SIM268%3E3.0.CO%3B2-R).
+- Fay, M. P. (1996). Rank invariant tests for interval censored data under
+  the grouped continuous model. *Biometrics*, 52(3), 811–822.
+  [DOI](https://doi.org/10.2307/2533044).
+- Fay, M. P., and Shaw, P. A. (2010). Exact and asymptotic weighted logrank
+  tests for interval censored data: The interval R package.
+  *Journal of Statistical Software*, 36(2), 1–34.
+  [DOI](https://doi.org/10.18637/jss.v036.i02).
+- Holm, S. (1979). A simple sequentially rejective multiple test
+  procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70.
+  [JSTOR](https://www.jstor.org/stable/4615733).
+- Benjamini, Y., and Hochberg, Y. (1995). Controlling the false discovery
+  rate: a practical and powerful approach to multiple testing.
+  *Journal of the Royal Statistical Society, Series B*, 57(1), 289–300.
+  [DOI](https://doi.org/10.1111/j.2517-6161.1995.tb02031.x).

@@ -1,0 +1,105 @@
+url: https://lmeiramachado.github.io/SurvIC/
+title: SurvIC
+destination: _site
+development:
+  mode: release
+
+template:
+  bootstrap: 5
+  light-switch: false
+  bslib:
+    primary: "#14645a"
+    bg: "#ffffff"
+    fg: "#19332f"
+
+repo:
+  url:
+    home: https://github.com/lmeiramachado/SurvIC
+    source: https://github.com/lmeiramachado/SurvIC/blob/main/
+    issue: https://github.com/lmeiramachado/SurvIC/issues
+
+navbar:
+  structure:
+    left: [intro, reference, articles, examples, manuals]
+    right: [search, news, authors]
+  components:
+    intro:
+      text: Get Started
+      href: articles/survic-introduction.html
+    examples:
+      text: Examples
+      href: articles/examples.html
+    manuals:
+      text: Manuals
+      href: articles/manuals.html
+    news:
+      text: Changelog
+      href: news/index.html
+    authors:
+      text: Authors and Citation
+      href: authors.html
+
+home:
+  links:
+    - text: Package reference
+      href: reference/index.html
+  sidebar:
+    structure: [links, license, citation, authors]
+
+articles:
+  - title: Vignettes
+    contents:
+      - survic-introduction
+      - survic-nonparametric
+      - survic-regression
+      - survic-imputation
+  - title: Additional resources
+    contents:
+      - articles/examples
+      - articles/manuals
+
+reference:
+  - title: Marginal nonparametric estimation
+    desc: Fit and display a marginal survival distribution, or learn about the package and its teaching data.
+    contents:
+      - turnbull
+      - plot.survic_turnbull
+      - SurvIC-package
+      - bcSynthetic
+      - bcSyntheticTruth
+  - title: Grouped and conditional estimation
+    desc: Fit separate groups or estimate survival at selected values of a numeric covariate.
+    contents:
+      - turnbull_by
+      - turnbull_cond
+      - summary.survic_turnbull_grouped
+      - summary.survic_turnbull_cond
+      - plot.survic_turnbull_grouped
+      - plot.survic_turnbull_cond
+  - title: Survival probabilities, quantiles and RMST
+    desc: Evaluate fitted Turnbull distributions and their identification limits.
+    contents:
+      - surv_at
+      - rmst
+      - rmst.survic_turnbull_grouped
+      - rmst.survic_turnbull_cond
+      - quantile.survic_turnbull
+      - quantile.survic_turnbull_grouped
+      - quantile.survic_turnbull_cond
+      - print.survic_functional
+  - title: Hypothesis tests and multiple comparisons
+    desc: Compare survival distributions using global tests and multiplicity-adjusted pairwise comparisons.
+    contents:
+      - survic_test
+      - survic_pairwise
+      - summary.survic_test
+      - summary.survic_pairwise
+  - title: Regression models
+    desc: Fit semiparametric proportional hazards and parametric accelerated failure time models.
+    contents:
+      - survic_ph
+      - survic_parametric
+  - title: Survival time imputation
+    desc: Prepare single event-time imputations and review their diagnostics.
+    contents:
+      - survic_impute

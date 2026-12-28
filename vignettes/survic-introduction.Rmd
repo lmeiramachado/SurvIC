@@ -1,0 +1,465 @@
+---
+title: "Getting Started with SurvIC"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    self_contained: true
+    mathjax: null
+    fig_width: 6.4
+    fig_height: 3.4
+vignette: >
+  %\VignetteIndexEntry{Getting Started with SurvIC}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(fig.retina = 2, out.width = "100%")
+```
+
+## Introduction
+
+When an event can only be detected at a visit, its first detection gives an
+upper limit on the event time. The previous event-free visit gives a lower
+limit. This is common in studies of recurrence, complications and other
+events detected at periodic assessments. Analysing the observed intervals
+directly preserves what the visits establish about the timing of the event
+and avoids treating a chosen midpoint as an observed event time.
+
+SurvIC brings together nonparametric survival estimation, hypothesis
+testing, regression and imputation for interval-censored data.
+
+## Understanding interval-censored data
+
+Suppose `T` is the event time on the study time scale. Each observation
+describes a set of possible values for `T`. The survival function is
+`S(t) = P(T > t)`, the probability of remaining event-free beyond time `t`.
+
+| Observation | Information about `T` | Lower endpoint | Upper endpoint |
+|---|---|---|---|
+| Exact | The event occurred at `t`. | `t` | `t` |
+| Right-censored | The event was still absent at `L`, so `T > L`. | `L` | `Inf` |
+| Left-censored | The event had already occurred by `R`, so `T <= R`. | `-Inf` | `R` |
+| Interval-censored | The event occurred after `L` and by `R`, so `L < T <= R`. | `L` | `R` |
+
+```{r observation-types, echo=FALSE, fig.height=2.7, fig.cap="Figure 1. Possible event times for the four observation types. Filled points mark included times, open circles mark excluded endpoints, and arrows indicate an unspecified endpoint.", fig.alt="Four horizontal timelines. Exact is a filled point at 4. Right-censored starts with an open circle at 5 and extends right. Left-censored extends left from a filled point at 2. Interval-censored extends from an open circle at 4 to a filled point at 7."}
+segment_col <- "#006B72"
+old_par <- par(mar = c(3.9, 9.2, 0.6, 0.8), las = 1)
+plot(NA_real_, NA_real_, xlim = c(0, 8.5), ylim = c(0.55, 4.45),
+     axes = FALSE, xlab = "Time", ylab = "", xaxs = "i", yaxs = "i")
+axis(1, at = 0:8)
+axis(2, at = 4:1, labels = c("Exact", "Right-censored", "Left-censored",
+                            "Interval-censored"),
+     tick = FALSE)
+abline(h = 1:4, col = "grey90")
+segments(4, 1, 7, 1, col = segment_col, lwd = 2)
+arrows(5, 3, 8.1, 3, col = segment_col, lwd = 2, length = 0.09)
+arrows(2, 2, 0.35, 2, col = segment_col, lwd = 2, length = 0.09)
+points(c(4, 2, 7), c(4, 2, 1), pch = 19, col = segment_col, cex = 1.25)
+points(c(5, 4), c(3, 1), pch = 21, bg = "white", col = segment_col, cex = 1.25)
+par(old_par)
+```
+
+A finite interval uses the convention `(L, R]`. An event at the first
+positive visit belongs to that interval. If the event could have occurred
+before the first visit, use a left-censored observation. If a separate
+negative visit at baseline establishes that the event happened after zero,
+the lower endpoint can be zero.
+
+The `Surv` print method displays a finite interval as `[L, R]`. This
+display shows the two recorded endpoints. SurvIC interprets them as
+`(L, R]`, excluding the last known event-free time and including the
+first visit at which the event is observed.
+
+## Installation and package overview
+
+SurvIC requires R 4.3.0 or later. After the GitHub release is published,
+download the source archive from the
+[SurvIC releases page](https://github.com/lmeiramachado/SurvIC/releases)
+and run the following command from the download directory.
+
+```{r github-installation, eval=FALSE}
+install.packages("SurvIC_1.0.0.tar.gz", repos = NULL, type = "source")
+```
+
+From a local source checkout, run this command from the package root.
+
+```sh
+R CMD INSTALL .
+```
+
+The examples use an installed copy of SurvIC and **survival** for the
+formula response. After SurvIC is listed on CRAN, install it with:
+
+```{r installation, eval=FALSE}
+install.packages("SurvIC")
+```
+
+## Overview of available statistical methods
+
+SurvIC exports ten package functions. `quantile()` is a generic from
+**stats** with SurvIC methods. The two exported SurvIC accessors `surv_at()`
+and `rmst()` dispatch on marginal, grouped and conditional Turnbull fits.
+
+<!-- BEGIN TABLE A -->
+
+| Statistical functionality | Public function | Available methods or options | Relevant vignette |
+|---|---|---|---|
+| Marginal survival estimation | `turnbull()` | Weighted Turnbull fit for one population | [Nonparametric][guide-np] |
+| Group-specific survival estimation | `turnbull_by()` | Separate Turnbull fits by category, including explicit factor terms | [Nonparametric][guide-np] |
+| Conditional survival estimation | `turnbull_cond()` | Kernel-weighted fits at selected values of one numeric covariate | [Nonparametric][guide-np] |
+| Survival at selected times | `surv_at()` | Turnbull step and linear representations or pointwise identification limits, with optional shading | [Nonparametric][guide-np] |
+| Event-time quantiles | `quantile()` | Turnbull step and linear quantiles or identification limits | [Nonparametric][guide-np] |
+| Restricted mean survival time | `rmst()` | Turnbull survival area over a specified window, with step, linear or identification-limit output | [Nonparametric][guide-np] |
+| Global survival comparison | `survic_test()` | Sun log-rank, generalized Wilcoxon–Mann–Whitney or regional Cramér–von Mises. Sampled permutations or exact enumeration with size limits | [Nonparametric][guide-np] |
+| Pairwise survival comparison | `survic_pairwise()` | Same statistics, with Holm, Bonferroni, Benjamini–Hochberg or no adjustment | [Nonparametric][guide-np] |
+| Semiparametric proportional hazards regression | `survic_ph()` | Hazard ratios, survival prediction, identification limits and observed log-likelihood | [Regression][guide-reg] |
+| Parametric accelerated failure time regression | `survic_parametric()` | Exponential, Weibull, log-normal or log-logistic. Time ratios, distribution predictions, and AIC/BIC for regular fits | [Regression][guide-reg] |
+| Event-time imputation | `survic_impute()` | Midpoint, marginal Turnbull, conditional Turnbull, semiparametric PH, parametric AFT or optional XGBoost AFT | [Imputation][guide-imp] |
+
+<!-- END TABLE A -->
+
+## Available methods by fitted object
+
+::: {style="overflow-x: auto;"}
+
+<!-- BEGIN TABLE B -->
+
+| Fitted object | Class | `print` | `summary` | `plot` | `quantile` | `predict` | `coef` | `vcov` | `confint` | `logLik` | `nobs` | `as.data.frame` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `turnbull()` | `survic_turnbull` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — | — | — |
+| `turnbull_by()` | `survic_turnbull_grouped` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — | — | — |
+| `turnbull_cond()` | `survic_turnbull_cond` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — | — | — |
+| `survic_test()` | `survic_test` | ✓ | ✓ | — | — | — | — | — | — | — | — | — |
+| `survic_pairwise()` | `survic_pairwise` | ✓ | ✓ | — | — | — | — | — | — | — | — | — |
+| `survic_ph()` | `survic_ph` | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `survic_parametric()` | `survic_parametric` | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `survic_impute()` | `survic_impute` | ✓ | ✓ | ✓ | — | — | — | — | — | — | — | ✓ |
+
+<!-- END TABLE B -->
+
+:::
+
+✓ indicates a documented SurvIC method for the fitted object. — indicates
+no documented operation for that fit, even if a generic has a default.
+The matrix covers primary fitted objects. SurvIC also registers print methods
+for summaries and the PH covariance object, and print, subset and row-bind
+methods for Turnbull functional tables.
+
+For semiparametric PH, `vcov()` runs an explicit bootstrap. Supply a suitable
+bootstrap result to request Wald intervals. Parametric covariance and regular
+inference require a regular, identifiable fit. AFT quantiles use
+`predict(type = "quantile")`. Both regression classes support `logLik()`
+and `nobs()`. AIC and BIC are available for regular parametric fits.
+For semiparametric PH, the criteria return `NA`.
+
+Use `help("SurvIC", package = "SurvIC")` for the package overview and
+`browseVignettes("SurvIC")` for the installed guides.
+
+## Example datasets
+
+**Synthetic breast cancer recurrence.** `bcSynthetic` contains 1,000
+entirely fictional individuals. It was generated reproducibly from an
+event-time model and simulated inspection schedules. Follow-up is measured
+in days. Each row has an identifier, interval endpoints, censoring type,
+and the eight covariates below. The companion `bcSyntheticTruth` stores the
+simulated event times for evaluating imputation in a later guide.
+
+| Covariate | Description | Units or levels |
+|---|---|---|
+| `age` | Age at baseline | Years |
+| `menopause` | Menopausal status | `pre`, `post` |
+| `hormone` | Simulated hormone therapy allocation | `no`, `yes` |
+| `size` | Primary tumour size | mm |
+| `grade` | Simulated histological grade | 1, 2, 3 |
+| `nodes` | Positive lymph nodes | Count |
+| `prog_recp` | Simulated progesterone receptor concentration | fmol/mg (illustrative) |
+| `estrg_recp` | Simulated oestrogen receptor concentration | fmol/mg (illustrative) |
+
+```{r load-synthetic}
+library(SurvIC)
+data("bcSynthetic", package = "SurvIC")
+censoring <- table(bcSynthetic$type)
+knitr::kable(data.frame(Type = names(censoring),
+                        Count = as.integer(censoring),
+                        Percent = 100 * as.numeric(prop.table(censoring))),
+             digits = 1, row.names = FALSE)
+head(bcSynthetic[c("left", "right", "hormone", "nodes")], 3)
+```
+
+**Breast cosmesis.** `MLEcens::cosmesis` is a real dataset used by
+Finkelstein and Wolfe (1985). It records inspection intervals for time to
+breast retraction in months and a treatment code for 94 patients. It
+contains 56 interval-censored observations (59.6%) and 38 right-censored
+observations (40.4%). The
+grouped example reads the dataset from its source package when available.
+With no **MLEcens** installation, the same workflow uses `bcSynthetic`.
+
+## Preparing interval-censored data
+
+Use one row per person. With numeric endpoints, SurvIC also accepts
+`NA` in place of an infinite endpoint when the other endpoint is
+known. For a formula interface, construct the response with
+`survival::Surv(..., type = "interval2")`. This form preserves the
+information in the endpoint pair. For example, the following response
+encodes the four observations in Figure 1.
+
+```{r encode-types}
+survival::Surv(c(4, 5, -Inf, 4), c(4, Inf, 2, 7), type = "interval2")
+```
+
+When zero is a known lower bound on event times, use `time_origin = 0`
+for a Turnbull fit. With `time_origin = NULL`, a Turnbull fit leaves the
+lower bound unspecified. Other methods can use the origin differently.
+For example, a fitted origin lets `rmst()` default to that time as the
+start of the integration window, and a known lower bound supplies the left
+endpoint for midpoint imputation of a left-censored event. Check the help
+for the method you are using. The Turnbull origin leaves inspection times
+on their original scale.
+
+## Estimating survival distributions
+
+### One distribution
+
+The Turnbull estimator (1976) assigns probability mass to regions
+compatible with the observations. Those regions may contain more than
+one possible event time. The default step representation gives a curve
+using a convention for placing that mass. Use `type = "bounds"` to
+display the lowest and highest pointwise survival values compatible with
+the fitted regions and masses. Interpretation assumes the observation
+and follow-up process is noninformative for the fitted distribution.
+
+```{r marginal-fit}
+fit <- with(bcSynthetic, turnbull(left, right, time_origin = 0))
+fit$converged
+```
+
+```{r marginal-curve, fig.cap="Figure 2. Turnbull identification limits for the synthetic cohort. Shading marks the identification region. The solid line is the lower limit and the dashed line is the upper limit. Filled points mark values at the endpoints, including the common value at day zero. Open circles mark excluded one-sided limits.", fig.alt="Lower and upper survival limits decline with follow-up. A filled point marks both limits at one at day zero. An open circle marks the lower line immediately to the right of zero."}
+plot(fit, type = "bounds", shade = TRUE, xlim = c(0, 2100), col = "#006B72",
+     lwd = 2, las = 1, show_points = TRUE,
+     xlab = "Time since baseline (days)")
+```
+
+```{r survival-at-times}
+limits <- surv_at(fit, times = c(0, 1, 150, 300, 365, 1095), type = "bounds")
+knitr::kable(as.data.frame(limits), digits = 3,
+             col.names = c("Day", "Lower limit", "Upper limit"))
+```
+
+Both limits equal 1 at day zero. The first fitted region is `(0, 150]`,
+so all of its mass lies strictly after zero. For any time strictly
+between days 0 and 150, events in that region could already have occurred,
+which gives a lower limit of about `r sprintf("%.3f", limits$lower[limits$time == 1])` just after zero.
+At day 150 both limits agree again because the first region lies at or
+before that time.
+
+At day 365, the limits span about
+`r sprintf("%.3f", limits$lower[limits$time == 365])` to
+`r sprintf("%.3f", limits$upper[limits$time == 365])`. Either end is compatible
+with the same fitted masses, depending on where the events fall inside
+their regions. These are pointwise identification limits conditional on
+the fit. Confidence intervals address a different question about
+variation across samples.
+
+```{r restricted-mean}
+restricted <- rmst(fit, tau = 1095, type = "bounds")
+knitr::kable(as.data.frame(restricted)[c("tau", "lower", "upper")],
+             digits = 1,
+             col.names = c("Horizon (days)", "Lower limit", "Upper limit"))
+```
+
+For nonnegative event times measured from a known origin at zero, the
+restricted mean survival time up to horizon τ is
+RMST(τ) = E[min(T, τ)] = ∫<sub>0</sub><sup>τ</sup> S(t) dt.
+It is the average event-free time accumulated by that horizon. At day
+1,095, the fit gives limits of about `r round(restricted$lower)` to
+`r round(restricted$upper)` days. The `rmst` field is `NA` because those
+limits describe a range of possible values, with no unique RMST for the
+fitted regions and masses.
+
+### Separate distributions by group
+
+The cosmesis data use `100` for an unobserved upper endpoint. Recode it to
+`Inf`. Treatment `0` denotes radiotherapy alone and `1` denotes
+radiotherapy plus chemotherapy. A finite interval beginning at zero is
+kept as `(0, R]`.
+
+```{r grouped-data}
+has_cosmesis <- requireNamespace("MLEcens", quietly = TRUE)
+if (has_cosmesis) {
+  example_data <- new.env()
+  data("cosmesis", package = "MLEcens", envir = example_data)
+  raw <- example_data$cosmesis
+  grouped_data <- data.frame(
+    left = raw[, "x1"],
+    right = ifelse(raw[, "x2"] == 100, Inf, raw[, "x2"]),
+    group = factor(raw[, "tr"], levels = c(0, 1),
+                   labels = c("Radiotherapy", "Radiotherapy + chemotherapy"))
+  )
+  time_label <- "Follow-up (months)"
+  survival_label <- "Retraction-free probability"
+} else {
+  grouped_data <- transform(
+    bcSynthetic, group = factor(hormone, levels = c("no", "yes"),
+                                labels = c("No hormone therapy",
+                                           "Hormone therapy"))
+  )
+  time_label <- "Time since baseline (days)"
+  survival_label <- "Event-free probability"
+}
+```
+
+```{r grouped-fit}
+grouped <- turnbull_by(
+  survival::Surv(left, right, type = "interval2") ~ group,
+  data = grouped_data, time_origin = 0
+)
+grouped
+```
+
+```{r grouped-curve, fig.cap=if (has_cosmesis) "Figure 3. Grouped Turnbull step curves for the breast cosmesis data." else "Figure 3. Grouped Turnbull step curves for the synthetic cohort.", fig.alt=if (has_cosmesis) "Breast-retraction-free survival by treatment group in months. The radiotherapy curve is higher around month 24." else "Event-free probability by simulated hormone therapy allocation in days. Both step curves decline during follow-up."}
+plot(grouped, col = c("#006B72", "#A34120"), lty = c(1, 2), lwd = 2,
+     legend = "bottomleft", legend_cex = 0.85,
+     las = 1, xlab = time_label, ylab = survival_label)
+```
+
+`r if (has_cosmesis) "Both fits converged. Around month 24, the fitted event-free probability is higher for radiotherapy alone in these data. The step curves describe the two observed groups and do not adjust for covariates." else "MLEcens is unavailable in this R library. In the synthetic example, both fits converge and the step curves compare event-free probabilities by simulated hormone therapy allocation. Their separation varies over follow-up."`
+
+The steps use the convention of placing each region's mass at its included
+finite right endpoint when that representation is defined. Right-censored
+observations can leave positive mass in an unbounded region. In that case
+the step curve can be undefined in the tail. Read late differences in light
+of each group's follow-up and use identification limits where the fitted
+regions leave survival unresolved.
+
+## Comparing survival distributions
+
+A plot describes the fitted curves. For a formal comparison, the
+following example uses Sun's generalized log-rank test (1996) on the
+synthetic cohort, where the inspection process was generated independently
+of group and event time. A permutation comparison needs independent
+subjects and exchangeable observed censoring sets under the null. In an
+application, check whether visit schedules or follow-up differ by group.
+
+```{r comparison}
+comparison <- survic_test(
+  survival::Surv(left, right, type = "interval2") ~ hormone,
+  data = bcSynthetic, time_origin = 0, method = "logrank",
+  calibration = "permutation", n_perm = 999L, seed = 41L
+)
+comparison
+```
+
+The Monte Carlo p-value is `r format(comparison$p.value, digits = 3)` for the
+seeded run. At the 5% level this result gives insufficient evidence to
+reject equality of the distributions. Equality remains unproven.
+
+The Monte Carlo interval includes 0.05. Increasing `n_perm` reduces the
+uncertainty from sampling permutations for these same observations.
+Sampling variability concerns what would happen with a new sample of
+individuals. This interval measures only the computational uncertainty
+conditional on the observed data and fitted scores.
+
+## Regression and imputation
+
+### Add covariates
+
+Regression can compare covariate profiles while retaining the observed
+intervals. The PH fit follows Finkelstein (1986). Start with the number of positive lymph nodes
+(`nodes`) and the simulated hormone therapy allocation (`hormone`).
+Both fits use the same formula and observation windows.
+
+```{r regression}
+regression_form <- survival::Surv(left, right, type = "interval2") ~
+  nodes + hormone
+ph <- survic_ph(regression_form, data = bcSynthetic, time_origin = 0)
+aft <- survic_parametric(regression_form, data = bcSynthetic,
+                        dist = "weibull", time_origin = 0)
+print(ph)
+print(aft)
+```
+
+At fixed hormone therapy allocation, the fitted PH hazard ratio for
+**one additional positive lymph node** is
+`r sprintf("%.2f", exp(coef(ph)[["nodes"]]))`. The corresponding
+Weibull AFT time ratio is `r sprintf("%.2f", exp(coef(aft)[["nodes"]]))`.
+It multiplies each conditional event-time quantile, measured from the
+time origin. At fixed node count, the fitted hazard ratio for hormone
+therapy versus no hormone therapy is
+`r sprintf("%.2f", exp(coef(ph)[["hormoneyes"]]))`.
+These are model-based associations in a fictional cohort.
+
+Here the model assumes the same multiplicative effect for each
+additional positive node. The
+[advanced regression example](survic-regression.html#preparing-regression-data)
+uses `log2(1 + nodes)` to illustrate a different comparison, a
+doubling of `1 + nodes`. Both fitting interfaces accept left, interval
+and right censoring. Exact-event regression is outside their current scope.
+
+### Impute a single time
+
+When a suitable method is available, consider analysing the censored data
+directly before imputing. If a downstream workflow requires one time per
+record, SurvIC offers six engines: midpoint, marginal Turnbull, conditional
+Turnbull, semiparametric proportional hazards, parametric AFT and optional
+XGBoost AFT. The example uses midpoint on the first observation of each
+censoring type.
+The output preserves the original endpoints.
+
+```{r imputation}
+rows <- match(c("left", "interval", "right"), as.character(bcSynthetic$type))
+three <- bcSynthetic[rows, ]
+imputed <- survic_impute(
+  survival::Surv(left, right, type = "interval2") ~ 1,
+  data = three, method = "midpoint", time_origin = 0
+)
+completed <- as.data.frame(imputed)
+knitr::kable(completed[c("id", "left", "right", "impute_time", "impute_status")],
+             col.names = c("ID", "Lower bound", "Upper bound", "Output time",
+                           "Event status"), row.names = FALSE)
+```
+
+The left-censored event is placed at the midpoint between zero and the
+first positive visit. The finite interval uses its two observed endpoints.
+The right-censored record keeps its last event-free follow-up time and status
+zero. An imputed midpoint is a constructed value. Treating it as an
+exact event in a later analysis can understate uncertainty (Soutinho and
+Meira-Machado, 2026).
+
+## Where to go next
+
+The help pages `?turnbull_cond`, `?survic_pairwise`, `?survic_ph` and
+`?survic_impute` explain fit diagnostics. The specialist guides develop
+these workflows.
+
+- [Nonparametric Survival Estimation and Comparison][guide-np] covers
+  identification limits, Turnbull summaries and group comparisons.
+- [Regression Models for Interval-Censored Data][guide-reg] fits and
+  interprets semiparametric PH and parametric AFT models.
+- [Imputation of Interval-Censored Survival Times][guide-imp] explains
+  how to inspect imputations and assess them against synthetic truth.
+
+[guide-np]: survic-nonparametric.html
+[guide-reg]: survic-regression.html
+[guide-imp]: survic-imputation.html
+
+## References
+
+- Turnbull, B. W. (1976). The empirical distribution function with
+  arbitrarily grouped, censored and truncated data. *Journal of the Royal
+  Statistical Society, Series B*, 38(3), 290–295.
+  [DOI](https://doi.org/10.1111/j.2517-6161.1976.tb01597.x).
+- Finkelstein, D. M., and Wolfe, R. A. (1985). A semiparametric model for
+  regression analysis of interval-censored failure time data.
+  *Biometrics*, 41(4), 933–945. [DOI](https://doi.org/10.2307/2530965).
+- Sun, J. (1996). A non-parametric test for interval-censored failure time
+  data with application to AIDS studies. *Statistics in Medicine*,
+  15(13), 1387–1395.
+  [DOI](https://doi.org/10.1002/%28SICI%291097-0258%2819960715%2915%3A13%3C1387%3A%3AAID-SIM268%3E3.0.CO%3B2-R).
+- Finkelstein, D. M. (1986). A proportional hazards model for
+  interval-censored failure time data. *Biometrics*, 42(4), 845–854.
+  [DOI](https://doi.org/10.2307/2530698).
+- Soutinho, G., and Meira-Machado, L. (2026). Imputation strategies for
+  interval-censored data: from AFT models to machine learning and scaled
+  redistribution. *AIMS Mathematics*, 11(3), 5719–5737.
+  [DOI](https://doi.org/10.3934/math.2026235).

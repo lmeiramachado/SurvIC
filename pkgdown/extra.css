@@ -1,0 +1,52 @@
+.survic-status {
+  display: inline-block;
+  align-self: center;
+  margin-inline-end: .6rem;
+  color: #355b52;
+  font-size: .75rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.survic-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin: 1.6rem 0 2.4rem;
+}
+.survic-areas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .85rem;
+  margin: 1.15rem 0 2.1rem;
+}
+.survic-areas section {
+  border: 1px solid #d5e0dc;
+  border-radius: .4rem;
+  padding: 1rem 1.1rem;
+}
+.survic-areas h3 {
+  font-size: 1.06rem;
+  margin: 0 0 .45rem;
+}
+.survic-areas p {
+  margin-bottom: 0;
+  color: #35514c;
+}
+main h1 {
+  letter-spacing: -.025em;
+  font-weight: 650;
+}
+article pre, main pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+a:focus-visible, button:focus-visible {
+  outline: 2px solid #177b6c;
+  outline-offset: 3px;
+}
+
+@media (max-width: 767.98px) {
+  .template-home > .row {
+    margin-inline: 0;
+  }
+}

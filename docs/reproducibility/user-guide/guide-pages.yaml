@@ -1,0 +1,18 @@
+documentclass: book
+classoption:
+  - oneside
+  - openany
+papersize: a4
+fontsize: 11pt
+geometry:
+  - top=22mm
+  - bottom=23mm
+  - left=22mm
+  - right=22mm
+  - headsep=5mm
+  - footskip=10mm
+colorlinks: true
+linkcolor: SurvTeal
+urlcolor: SurvTeal
+toccolor: SurvInk
+secnumdepth: 2

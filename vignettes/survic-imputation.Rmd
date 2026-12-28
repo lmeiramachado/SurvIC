@@ -1,0 +1,736 @@
+---
+title: "Imputation of Interval-Censored Survival Times"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    self_contained: true
+    mathjax: null
+    fig_width: 6.4
+    fig_height: 3.4
+vignette: >
+  %\VignetteIndexEntry{Imputation of Interval-Censored Survival Times}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(fig.retina = 2, out.width = "100%")
+```
+
+## Introduction
+
+An interval-censored event is known to have occurred within a window.
+Whenever the scientific question can be addressed using the observed
+intervals, direct analysis retains that information. Single
+imputation assigns one plausible time to each eligible event for
+workflows that need one time per row. Keep the original bounds and
+treat the completed data as a product of an imputation method.
+
+This guide uses breast cosmesis for a real-data illustration and the
+fictional `bcSynthetic` cohort for a held-out comparison. Its companion
+`bcSyntheticTruth` contains the latent event times of the **same**
+individuals. It enters the analysis only after the imputations have
+been produced.
+
+[Getting Started with SurvIC](survic-introduction.html#understanding-interval-censored-data)
+introduces the observation conventions.
+[Nonparametric Survival Estimation and Comparison](survic-nonparametric.html#the-turnbull-estimator)
+introduces Turnbull fits for analysis of the observed intervals.
+[Regression Models for Interval-Censored Data](survic-regression.html#predicting-survival-distributions)
+explains the PH and AFT predictions underlying the imputation examples.
+
+## Principles of event-time imputation
+
+Suppose an individual's event falls in `(L, R]` and the survivor function
+given covariates `x` is `S(t | x) = P(T > t | X = x)`. Within the window, the fitted conditional
+probability of an event by t is
+
+**P(T ≤ t | L < T ≤ R, X = x) = [S(L | x) − S(t | x)] / [S(L | x) − S(R | x)].**
+
+This expression applies when `L < t ≤ R` and the denominator is positive.
+Use the effective lower endpoint if a known origin narrows the window.
+The model is learned from the observed intervals. For this
+conditioning to capture the information in a subject's inspection
+history, the observation and censoring mechanism must be ignorable
+under the assumptions of the fitted model.
+
+The midpoint, conditional mean and conditional median are deterministic
+given the window and, where used, the fitted law. The **mean** minimizes
+expected squared error under the assumed conditional law. The **median**
+minimizes expected absolute error under the same law. How well either
+works for the true event times depends on how well the fitted law
+describes their conditional distribution. A **random draw** samples
+from the fitted law and retains variation across draws.
+
+```{r conceptual, fig.cap="Figure 1. An illustrative decreasing density within an observed window. The conditional mean and median are both earlier than the midpoint.", fig.alt="A decreasing density with vertical markers at the median, mean and the interval midpoint."}
+palette_surv <- c("#006B72", "#A34120", "#4C507F")
+upper <- 10
+rate <- 0.23
+distance <- seq(0, upper, length.out = 300)
+normalizer <- -expm1(-rate * upper)
+density <- rate * exp(-rate * distance) / normalizer
+conditional_mean <- 1 / rate - upper / expm1(rate * upper)
+conditional_median <- -log1p(-normalizer / 2) / rate
+plot(distance, density, type = "n", xlab = "Time from the lower endpoint",
+     ylab = "Conditional density", ylim = c(0, 0.30), las = 1)
+polygon(c(0, distance, upper), c(0, density, 0),
+        col = grDevices::adjustcolor(palette_surv[1], alpha.f = 0.12), border = NA)
+lines(distance, density, col = palette_surv[1], lwd = 2)
+abline(v = c(conditional_median, conditional_mean, upper / 2),
+       col = palette_surv, lty = c(2, 1, 3), lwd = 2)
+legend("topright", c("Conditional median", "Conditional mean", "Midpoint"),
+       col = palette_surv, lty = c(2, 1, 3), lwd = 2, bty = "n", cex = 0.90)
+```
+
+In Figure 1, the midpoint uses the endpoints only. The decreasing
+density gives more weight to earlier times and moves both conditional
+summaries to the left of the midpoint. With a uniform distribution
+on the entire window, all three summaries would agree.
+
+## The SurvIC imputation framework
+
+Use `survic_impute(formula, data, method, ...)` with a
+`survival::Surv(left, right, type = "interval2")` response. Select the
+engine with `method` and, for fitted engines, select the summary or
+draw with `rule`. The default engine is midpoint. The default rule
+for fitted engines is the median. Set `rule = "mean"` or
+`rule = "random"` to request the other strategies.
+
+```{r compatibility, echo=FALSE}
+compatibility <- data.frame(
+  Method = c("midpoint", "turnbull", "turnbull_cond", "ph", "parametric", "xgboost"),
+  "Point rules" = c("Midpoint", rep("Mean, median, draw", 5)),
+  Covariates = c("None", "None", "One finite numeric column", "Fixed predictors",
+                 "Fitted predictor terms", "Fitted predictor terms"),
+  "Exact events in new fit" = c("No fit needed", "Allowed", "Allowed", "Not supported",
+                                "Not supported", "Allowed after the origin"),
+  "Fit for new records" = c("None", "Supply fit", "Supply fit with matching targets",
+                            "Supply fit", "Supply fit", "Supply fit"),
+  "Mean/median bounds" = c("No", "Yes", "Yes", "Yes", "No", "No"),
+  check.names = FALSE
+)
+knitr::kable(compatibility, row.names = FALSE,
+             caption = "Point rules, support for exact events in training, fit reuse and identification bounds.")
+```
+
+For all six engines, left-censored and interval-censored events with a
+nonempty effective window and a finite upper limit are eligible for
+imputation. Exact events and right-censored records keep their
+observed times and event indicators. A right-censored record keeps the
+last known event-free follow-up time with indicator 0. A failed point
+imputation keeps event indicator 1 and a missing time.
+A new model is fitted from the supplied data unless you pass a
+compatible `fit`. For a held-out application, fit first on training
+data and supply that fit with the new observations. In particular, PH
+and parametric AFT can reuse a fitted model on data containing exact
+events. Those events pass through unchanged.
+
+The point rules yield a single time when available. With a supported
+engine, `representation = "bounds"` and `rule = "mean"` or `"median"`
+request identification limits for the corresponding conditional
+summary. A successful bounds result carries those limits in place of
+a point imputation.
+
+For a new operation, `time_origin = NULL` uses zero. A reused model
+supplies its own origin, which can be unspecified for Turnbull and PH.
+When the origin is known, the effective lower endpoint is the maximum
+of the observed lower endpoint and the origin. That endpoint remains
+open. For `interval2`, a missing endpoint can encode left or right
+censoring. An entirely missing response stays aligned with its original
+row and is reported as unavailable. Invalid endpoints are rejected.
+For an event that requires a missing predictor, conditional Turnbull,
+PH and parametric AFT report an unavailable imputation. XGBoost can
+route missing predictors through its tree splits. Exact and
+right-censored observations keep their recorded times when no prediction
+is needed.
+
+`survic_impute()` returns the original columns in `data`, a
+row-aligned `outcomes` table, the `fit` where applicable, the
+configuration and the fitting diagnostics. Use `print()` for a
+count summary, `summary()` for diagnostic and distribution summaries,
+`plot()` for selected windows and their results, and
+`as.data.frame()` to append fields such as `impute_time` and
+`impute_status` to the original input. Use `diagnostics = TRUE` to
+append the full outcomes, and `details = TRUE` when printing a summary
+to inspect diagnostic and interval-width statistics. Use `ids` to
+retain stable individual identifiers.
+
+Fix the train/test split and predictor specifications before fitting.
+The reduced models use the node transformation and hormone therapy
+from the [regression analysis](survic-regression.html). Conditional
+Turnbull uses age as in the [nonparametric analysis](survic-nonparametric.html).
+
+```{r assessment-design}
+library(SurvIC)
+data("bcSynthetic", package = "SurvIC")
+cohort <- transform(bcSynthetic, log_nodes = log2(1 + nodes))
+set.seed(8025L)
+training_rows <- sort(sample.int(nrow(cohort), size = 700L))
+train <- cohort[training_rows, ]
+test <- cohort[-training_rows, ]
+eligible <- with(test, is.finite(right) & left < right)
+marginal <- survival::Surv(left, right, type = "interval2") ~ 1
+by_age <- update(marginal, . ~ age)
+adjusted <- update(marginal, . ~ log_nodes + hormone)
+```
+
+## Midpoint imputation
+
+For a finite effective window, the midpoint averages the two endpoints.
+It is fast and needs neither a fitted distribution nor covariates. It
+provides a reference for the held-out comparison.
+
+```{r midpoint}
+small <- data.frame(
+  id = c("Exact", "Left", "Interval", "Right"),
+  left = c(1.5, -Inf, 2, 4), right = c(1.5, 2, 6, Inf)
+)
+small_mid <- survic_impute(marginal, small, time_origin = 0, ids = small$id)
+print(small_mid)
+completed <- as.data.frame(small_mid)
+knitr::kable(completed[c("id", "left", "right", "impute_time",
+                        "impute_status", "impute_imputed")], row.names = FALSE)
+usable <- with(completed, !is.na(impute_status) & is.finite(impute_time))
+event_history <- with(completed[usable, ], survival::Surv(impute_time, impute_status))
+diagnostics <- as.data.frame(small_mid, diagnostics = TRUE)
+diagnostics[c("id", "impute_diagnosis")]
+midpoint <- survic_impute(
+  marginal, test, time_origin = 0, ids = test$id
+)
+```
+
+With origin zero, the left-censored event in the small example has
+midpoint 1. The proper interval `(2, 6]` has midpoint 4. The exact event
+keeps time 1.5. The right-censored subject also has time 4 in the output,
+with indicator 0 and `impute_imputed = FALSE`. Neither an infinite upper
+endpoint nor an empty window at the origin leads to midpoint imputation.
+The status column describes censoring. An event with an unavailable
+estimated time can have status 1 and time NA. Inspect those records
+before choosing which rows to carry into a downstream analysis.
+
+## Marginal Turnbull imputation
+
+The Turnbull estimator (1976) assigns probability masses to support regions. The
+imputation engine retains the contribution that each region makes
+inside the subject's own window and normalizes by the total mass in
+that window. When a fitted mass covers a region instead of an exact
+time, its location within the region is unresolved by the fit.
+
+- `representation = "uniform"` spreads each mass uniformly over its
+  finite region, keeping point masses as points. The mass retained
+  by partial overlap is proportional to the overlapping length.
+- `representation = "step"` puts each mass at its admissible
+  right endpoint.
+- `representation = "bounds"` returns the limiting conditional mean
+  or median across placements consistent with the fitted masses.
+  It supplies limits and attainability flags without a point time.
+
+Consider two identical observations in each of `(1, 3]` and `(4, 6]`.
+Their fitted distribution assigns one mass to each region. For an
+observation in the first interval, uniform allocation gives a conditional
+mean of 2. Step allocation gives 3. Under alternative placements,
+the conditional mean can approach 1 without attaining it, and can
+attain 3.
+
+```{r turnbull-toy}
+toy <- data.frame(left = c(1, 1, 4, 4), right = c(3, 3, 6, 6))
+toy_fit <- with(toy, turnbull(left, right, time_origin = 0))
+conventions <- c("uniform", "step", "bounds")
+toy_imputations <- setNames(lapply(conventions, function(kind) {
+  survic_impute(marginal, toy, method = "turnbull", rule = "mean",
+                representation = kind, fit = toy_fit)
+}), conventions)
+toy_table <- data.frame(
+  Representation = conventions,
+  do.call(rbind, lapply(toy_imputations, function(x) {
+    x$outcomes[1, c("time", "conditional_lower", "conditional_upper",
+                    "lower_attained", "upper_attained")]
+  }))
+)
+knitr::kable(toy_table, row.names = FALSE)
+outside_mass <- survic_impute(marginal, data.frame(left = 3, right = 4),
+                              method = "turnbull", fit = toy_fit)
+```
+
+```{r turnbull-bounds-plot, fig.height=3.0, fig.cap="Figure 2. Turnbull identification limits for the conditional mean in two observation windows. Open and filled endpoints distinguish limits that can only be approached from those that can be attained.", fig.alt="Two horizontal observed intervals and their conditional mean identification limits, with open lower and filled upper endpoints."}
+bounds_plot <- plot(toy_imputations[["bounds"]], rows = c(1, 3),
+                    xlim = c(0.5, 6.5), xlab = "Time")
+```
+
+The lower and upper limits in Figure 2 refer to fixed fitted masses.
+They are identification limits. A confidence interval would instead
+address sampling uncertainty. The missing point time in the bounds
+row is expected because the request was for an identification set.
+The finite limits answer that request. In contrast,
+`zero_interval_probability` means the fitted law assigns no mass to
+the conditioning window, and a numerical failure means the requested
+result could not be computed.
+
+For held-out predictions, fit marginal Turnbull on the training
+windows. Supply the fitted masses to `survic_impute()` with the test
+windows. Figure 3 displays selected windows from the held-out fictional
+cohort. Its latent event times are reserved for assessing imputation
+accuracy after fitting.
+
+```{r marginal-applications}
+tb_fit <- with(train, turnbull(left, right, ids = id,
+                              time_origin = 0))
+marginal_fill <- survic_impute(
+  marginal, test, method = "turnbull", fit = tb_fit, ids = test$id
+)
+example_fill <- marginal_fill
+show_rows <- unlist(lapply(c("left", "interval", "right"), function(kind) {
+  head(which(example_fill$outcomes$censoring == kind), 2)
+}), use.names = FALSE)
+displayed_endpoints <- unlist(example_fill$outcomes[show_rows, c("left", "right")])
+last_shown <- max(displayed_endpoints[is.finite(displayed_endpoints)])
+```
+
+```{r marginal-plot, fig.cap="Figure 3. Turnbull median imputations for selected held-out records in the fictional cohort. Right-censored records retain follow-up endpoints.", fig.alt="A selection of observation windows with imputed points for finite windows and open follow-up endpoints for right-censored observations."}
+example_plot <- plot(
+  example_fill, rows = show_rows, xlim = c(0, 1.10 * last_shown),
+  xlab = "Follow-up (days)"
+)
+```
+
+Figure 3 shows the fitted median inside eligible observation windows.
+The rightward arrows mark follow-up that ended without an observed
+event.
+The synthetic cohort includes latent event times for the later held-out
+assessment.
+
+## Conditional Turnbull imputation
+
+Conditional Turnbull uses one finite numeric predictor. Here an
+Epanechnikov kernel weights training observations by proximity in
+age. This is the kernel used by `turnbull_cond()`. Use an eight-year
+bandwidth, fixed for the example. With a
+reused fit, each test age must match one of its stored `at` targets.
+We specify eligible test ages as query locations; every response used
+for estimation comes from the training records. An absent age gives
+`unfitted_profile`. Nearby ages need not produce different values
+when their fitted laws coincide within the conditioning window.
+
+```{r conditional-turnbull}
+age_targets <- sort(unique(test$age[eligible]))
+local_fit <- with(train, turnbull_cond(
+  left, right, x = age, at = age_targets, bandwidth = 8, ids = id, time_origin = 0
+))
+local_fill <- survic_impute(
+  by_age, test, method = "turnbull_cond", fit = local_fit, ids = test$id
+)
+```
+
+Among test windows spanning at least two 150-day inspection gaps,
+select the first record in ID order with a second record of a
+different age and the same bounds. Use the first matching partner.
+Wider windows let more than one fitted region contribute. This
+choice uses observed rows only.
+
+```{r matched-windows}
+available_rows <- which(eligible & is.finite(test[["left"]]) &
+                          test[["right"]] - test[["left"]] >= 300)
+partners <- lapply(available_rows, function(i) which(
+  eligible & test[["left"]] == test[["left"]][i] &
+    test[["right"]] == test[["right"]][i] & test[["age"]] != test[["age"]][i]
+))
+first_pair <- which(lengths(partners) > 0)[1]
+paired_rows <- c(available_rows[first_pair], partners[[first_pair]][1])
+out_pair <- local_fill$outcomes[paired_rows, ]
+pair_diagnostics <- local_fit$diagnostics[
+  match(test$age[paired_rows], local_fit$diagnostics$at), ]
+matched_windows <- data.frame(
+  ID = out_pair$id, Age = test$age[paired_rows],
+  Left = out_pair$left, Right = out_pair$right,
+  "Effective sample size" = pair_diagnostics$n_eff,
+  "Conditional median" = out_pair$time, check.names = FALSE
+)
+knitr::kable(matched_windows, digits = 2, row.names = FALSE)
+```
+
+These subjects share the same censoring evidence about the window.
+Their estimated medians are `r paste(sprintf("%.1f", out_pair[["time"]]), collapse = " and ")`
+days. The local fits can differ because the training weights and masses
+depend on age. The smaller effective sample size for the first subject
+indicates that fewer training observations carry substantial local
+weight at that age. Effective size describes weight concentration.
+Assess it alongside convergence and the fitted probability of the
+individual window. An age with no positively weighted training subject
+can yield `no_local_weight`.
+
+## Proportional hazards imputation
+
+A semiparametric PH fit estimates the cumulative baseline hazard
+at observed anchors and shifts it with a covariate-specific hazard
+multiplier. Imputation conditions the resulting profile distribution
+on the individual window. The default `"linear"` convention
+interpolates cumulative hazard between eligible finite anchors,
+which gives a truncated exponential law within such a segment.
+The `"step"` convention puts increments at their right anchors.
+Mean or median `"bounds"` instead keeps the fitted anchors and
+coefficients fixed and describes what their unresolved placement permits.
+
+```{r ph}
+ph_fit <- survic_ph(adjusted, train, time_origin = 0)
+ph_fill <- survic_impute(
+  adjusted, test, method = "ph", fit = ph_fit, ids = test$id
+)
+ph_summary <- summary(ph_fill)
+ph_summary$fitting[c("status", "converged", "identification")]
+```
+
+The fit uses the prepared node covariate and hormone therapy, as in
+the regression vignette. No coefficient inference is needed for
+imputation. The PH fit assumes proportional hazards and ignorable
+inspection given the predictors. Baseline identification,
+unresolved tail mass or a nonconverged fit can make a conditional
+result unavailable. A *new* PH fit cannot include exact events.
+A compatible supplied fit can be applied to a table that also
+contains exact events; those rows retain their times.
+
+## Parametric AFT imputation
+
+AFT regression specifies an error distribution for log elapsed time.
+A regular fitted model gives a complete parametric distribution for
+each profile. Conditioning this distribution to the individual's
+interval yields the median, mean or one draw. The choice of family
+identifies a distribution within the window under its assumptions.
+The observations alone generally leave that distribution unresolved.
+
+```{r parametric}
+aft_fit <- survic_parametric(
+  adjusted, train, dist = "weibull", time_origin = 0
+)
+aft_fill <- survic_impute(
+  adjusted, test, method = "parametric", fit = aft_fit, ids = test$id
+)
+draw_rows <- head(which(eligible), 3)
+aft_draw <- survic_impute(
+  adjusted, test[draw_rows, ], method = "parametric", rule = "random",
+  fit = aft_fit, seed = 441L, ids = test$id[draw_rows]
+)
+lognormal_fit <- survic_parametric(
+  adjusted, train, dist = "lognormal", time_origin = 0
+)
+lognormal_demo <- survic_impute(
+  adjusted, test[draw_rows, ], method = "parametric", fit = lognormal_fit,
+  ids = test$id[draw_rows]
+)
+knitr::kable(data.frame(ID = aft_draw$outcomes$id,
+                       "Weibull median" = aft_fill$outcomes$time[draw_rows],
+                       "Weibull draw" = aft_draw$outcomes$time,
+                       "Log-normal median" = lognormal_demo$outcomes$time,
+                       check.names = FALSE), digits = 1, row.names = FALSE)
+```
+
+The seeded draw generates one plausible time under the fitted law.
+It can incur a larger individual prediction error than a conditional
+point summary. Only the Weibull medians enter the common comparison. Changing
+`dist` to log-normal illustrates sensitivity to the within-window
+mass. Exponential and log-logistic are also available. As with PH,
+exact events are preserved at application, while a new parametric
+fit requires a training response without exact events.
+
+## Machine learning imputation
+
+XGBoost AFT (Barnwal, Cho, and Hocking, 2022) models log elapsed time using the objective
+`"survival:aft"`. It combines tree-based location estimates with a
+chosen AFT error distribution and positive scale. The trees can
+represent nonlinear relationships and interactions. The distribution
+and scale still determine the conditional law around the predicted
+location. The default error is normal, with logistic and
+minimum extreme-value alternatives.
+
+The engine supplies the elapsed lower and upper endpoints to
+XGBoost. Right-censored records have infinite upper endpoints;
+left-censored records start at the origin on the elapsed scale.
+The fitted tree margin gives the log-time location. SurvIC combines
+it with the fitted configuration's error law and scale and
+conditions that law to the original interval. Available rules are
+mean, median and a random draw. Exact events after the origin can
+contribute to new training and keep their original times in the
+returned data.
+
+```{r xgboost}
+has_xgboost <- requireNamespace("xgboost", quietly = TRUE) &&
+  utils::packageVersion("xgboost") >= "3.2.1.1"
+xgb_results <- list()
+if (has_xgboost) {
+  xgb_train <- survic_impute(
+    adjusted, train, method = "xgboost", ids = train$id, time_origin = 0,
+    control = list(error = "normal", scale = 0.65, nrounds = 60L,
+                   max_depth = 2L, eta = 0.07, nthread = 1L, seed = 902L)
+  )
+  xgb_results[["XGBoost AFT"]] <- survic_impute(
+    adjusted, test, method = "xgboost", fit = xgb_train$fit, ids = test$id
+  )
+}
+```
+
+The depth, learning rate, number of rounds and regularization affect
+the fitted trees.
+
+`r if (has_xgboost) "This example fits a fixed XGBoost AFT configuration with log-transformed node count and hormone therapy on the training intervals. The comparison uses imputations from that fit on the held-out records only." else "The computational example was skipped because a supported XGBoost installation was unavailable. The comparison below contains the five executed engines."`
+
+`control$seed` controls training and `seed` controls a conditional
+draw. XGBoost uses one thread by default and also accepts two threads
+through `control$nthread`. Record the version and thread count when
+reproducing a fit.
+
+Training labels are stored in single precision. The adapter checks
+for collapsed intervals, changes of censoring type and material
+rounding before training. The conditional calculation uses the
+original endpoints at full precision. Missing predictors can use
+XGBoost's missing-value handling; unknown factor levels remain
+invalid for the stored design. Inspect the training precision and
+fit diagnostics when interpreting availability.
+
+## Comparing imputation methods
+
+All engines are applied to the same `r nrow(test)` held-out records. The
+midpoint needs no training. The five fitted engines, when available,
+use median imputation. The strategies differ in their model
+specifications, covariates, within-window representations and point
+rules. The common assessment compares their combined effects.
+
+Only now bring in `bcSyntheticTruth`. Check the unique identifiers
+of both companion tables and verify the match. The truth is used
+only to evaluate the already completed imputations. Right-censored
+rows remain in the audit table so follow-up can be checked; they
+are excluded from the error measures.
+
+```{r evaluate}
+imputations <- c(list(
+  Midpoint = midpoint, Turnbull = marginal_fill,
+  "Conditional Turnbull" = local_fill,
+  PH = ph_fill, "Weibull AFT" = aft_fill
+), xgb_results)
+
+data("bcSyntheticTruth", package = "SurvIC")
+stopifnot(!anyNA(cohort$id), !anyNA(bcSyntheticTruth$id),
+          !anyDuplicated(cohort$id), !anyDuplicated(bcSyntheticTruth$id),
+          setequal(cohort$id, bcSyntheticTruth$id))
+truth_row <- match(test$id, bcSyntheticTruth$id)
+stopifnot(identical(test$id, bcSyntheticTruth$id[truth_row]))
+true_time <- bcSyntheticTruth$time[truth_row]
+
+assessment <- lapply(imputations, function(result) {
+  out <- result[["outcomes"]]
+  stopifnot(identical(out[["id"]], test[["id"]]))
+  imputed_time <- out[["time"]]
+  available <- eligible & out[["imputed"]] & is.finite(imputed_time)
+  compatible <- available & imputed_time > pmax(out[["left"]], 0) &
+    imputed_time <= out[["right"]]
+  data.frame(out, recorded_censoring = test[["type"]],
+             true_time = true_time, eligible = eligible,
+             available = available, compatible = compatible,
+             error = ifelse(compatible, imputed_time - true_time, NA_real_))
+})
+common <- Reduce(`&`, lapply(assessment, function(x) x[["compatible"]]))
+scores <- function(error) {
+  if (!length(error)) return(c(Bias = NA_real_, MAE = NA_real_, RMSE = NA_real_))
+  c(Bias = mean(error), MAE = mean(abs(error)), RMSE = sqrt(mean(error^2)))
+}
+comparison <- do.call(rbind, lapply(names(assessment), function(method) {
+  x <- assessment[[method]]
+  valid <- x[["compatible"]]
+  data.frame(Method = method, Eligible = sum(eligible), Valid = sum(valid),
+             "Valid (%)" = 100 * sum(valid) / sum(eligible),
+             Violations = sum(x[["available"]] & !valid),
+             t(scores(x[["error"]][common])), check.names = FALSE)
+}))
+knitr::kable(comparison, digits = 1, row.names = FALSE,
+             caption = "Held-out assessment. Bias, MAE and RMSE are in days.")
+```
+
+```{r unavailable-diagnostics, echo=FALSE, eval=!any(common)}
+unavailable <- lapply(assessment, function(x) {
+  rows <- x$eligible & !x$compatible
+  fit_status <- if ("fit_status" %in% names(x)) x$fit_status else NA_character_
+  data.frame(Diagnosis = x$diagnosis[rows],
+             "Fit status" = rep_len(fit_status, nrow(x))[rows],
+             check.names = FALSE)
+})
+diagnostic_counts <- do.call(rbind, lapply(names(unavailable), function(method) {
+  x <- unavailable[[method]]
+  if (!nrow(x)) return(NULL)
+  x[["Fit status"]][is.na(x[["Fit status"]])] <- "Not reported"
+  counts <- as.data.frame(table(x), responseName = "Count",
+                          stringsAsFactors = FALSE)
+  cbind(Method = method, counts[counts$Count > 0L, , drop = FALSE])
+}))
+knitr::kable(diagnostic_counts, row.names = FALSE,
+             caption = "Diagnostics for unavailable or incompatible imputations.")
+```
+
+Bias is the mean of imputed minus true event time. MAE averages
+absolute errors and RMSE takes the square root of the mean squared
+error. Error columns use the **same** `r sum(common)` observations
+with compatible imputations from every executed engine. Validity
+counts use all eligible windows. The violation column counts
+finite imputations outside their effective windows. Missing
+imputations reduce the valid count and remain in the diagnostic
+records. The comparison contains `r sum(eligible & test$type == "left")`
+recorded left-censored and `r sum(eligible & test$type == "interval")`
+recorded interval-censored events. SurvIC's diagnostic label also
+counts a finite window starting at the origin as left-censored.
+The assessment retains the original labels for stratification.
+The small recorded left-censored stratum warrants particular caution.
+
+```{r error-plot, fig.height=3.7, fig.cap="Figure 4. Errors on the common set of held-out fictional observations. Positive errors indicate an imputation later than the latent time.", fig.alt="Horizontal boxplots of common-sample errors by engine, with a vertical reference line at zero.", eval=any(common)}
+errors <- lapply(assessment, function(x) x$error[common])
+old_par <- par(mar = c(4.0, 9.0, 1.0, 1.1))
+boxplot(rev(errors), horizontal = TRUE, las = 1, cex.axis = 0.88,
+        col = rev(c("grey85", rep("#ABD8D5", length(errors) - 1L))),
+        border = palette_surv[1], xlab = "Imputed minus latent event time (days)")
+abline(v = 0, lty = 2, col = palette_surv[2], lwd = 1.5)
+par(old_par)
+```
+
+```{r comparison-interpretation, echo=FALSE, results="asis"}
+if (any(common)) {
+  ratio <- comparison$MAE[comparison$Method == "Turnbull"] /
+    comparison$MAE[comparison$Method == "Midpoint"]
+  cat("Figure 4 shows that small average bias can coexist with substantial",
+      "individual errors on both sides of zero. On this split, the ratio of",
+      "marginal Turnbull median MAE to midpoint MAE is",
+      sprintf("%.3f.", ratio),
+      "The PH median has nearly the same MAE as marginal Turnbull. The table",
+      "shows how bias and RMSE compare across the methods available in this",
+      "installation.", sep = "\n")
+  if (has_xgboost) {
+    cat(sprintf("The mean signed error for the XGBoost median is %.1f days.\n",
+                comparison$Bias[comparison$Method == "XGBoost AFT"]))
+  }
+  cat("These differences apply to one held-out split of a fictional cohort",
+      "under the fixed specifications.\n", sep = "\n")
+} else {
+  cat("No eligible observation has a compatible imputation from every",
+      "executed engine. Joint bias, MAE and RMSE are therefore unavailable.",
+      "The counts and diagnostics above retain every executed engine.\n",
+      sep = "\n")
+}
+```
+
+### Additional descriptive analysis by interval width
+
+After the main comparison, examine MAE by effective window width.
+Subtract the effective lower endpoint from the observed upper endpoint,
+using the analysis origin of zero to truncate left-censored windows.
+Keep the common assessment sample and the imputations already obtained.
+
+```{r width-analysis, eval=any(common)}
+width <- test[["right"]] - pmax(test[["left"]], midpoint[["time_origin"]])
+standard_window <- common & width == 150
+wide_window <- common & width > 150
+width_comparison <- do.call(rbind, lapply(names(assessment), function(method) {
+  error <- assessment[[method]][["error"]]
+  data.frame(Method = method,
+             "Width = 150 days" = scores(error[standard_window])[["MAE"]],
+             "Width > 150 days" = scores(error[wide_window])[["MAE"]],
+             check.names = FALSE)
+}))
+knitr::kable(width_comparison, digits = 2, row.names = FALSE,
+             caption = "Descriptive MAE in days by effective window width.")
+```
+
+```{r width-interpretation, echo=FALSE, results="asis"}
+if (!any(common)) {
+  cat("The comparison by interval width is unavailable because the common",
+      "assessment sample is empty.\n", sep = "\n")
+} else {
+  cat(sprintf("There are %d windows of 150 days and %d wider windows.\n",
+              sum(standard_window), sum(wide_window)))
+  if (any(standard_window)) {
+    cat("In the 150-day windows, midpoint and both Turnbull medians agree",
+        "to numerical precision. Uniform allocation gives the midpoint as",
+        "the conditional median whenever the density is constant across the",
+        "effective window.\n", sep = "\n")
+  }
+  if (any(standard_window) && any(wide_window)) {
+    cat("The MAE reductions for marginal Turnbull and PH are larger in the",
+        "wider windows in this split. The strata provide a descriptive",
+        "comparison of these records.\n", sep = "\n")
+  } else {
+    cat("A width stratum without common observations has no MAE estimate.\n")
+  }
+}
+```
+
+## Diagnostics and limitations
+
+For a point imputation with missing `time`, inspect `diagnosis` and
+`fitting`. A `zero_interval_probability` result means that the
+conditioning window has no probability under the chosen fitted
+law or convention. For example, the fitted toy Turnbull law has
+no compatible mass in `(3, 4]`.
+
+```{r diagnostics}
+outside_mass$outcomes[c("left", "right", "time", "status", "diagnosis")]
+local_summary <- summary(local_fill)
+round(local_summary$local$effective[c("min", "median", "max")], 1)
+summary(toy_imputations[["bounds"]])$bounds[c("lower_attained", "upper_attained")]
+```
+
+This is a different situation from a nonconverged fit, a numerical
+failure or an unfitted age. A finite log probability can remain
+informative when an ordinary probability underflows to zero.
+Check `probability_underflow` together with `diagnosis`. The
+software preserves missing event times rather than substituting
+midpoint.
+
+Bounds express uncertainty about identification **conditional on the
+fit**. An open endpoint may be approached without being attainable.
+An unknown attainment flag means the software could not decide.
+When `probability_may_be_zero` is true, the bounds refer to
+placements with positive conditioning probability. In the native
+bound plot, an open circle means unattainable, a filled point means
+attainable and a plus denotes unknown attainment. A cross at an
+observed endpoint marks an unavailable result.
+
+Interval compatibility is necessary for an imputed event time.
+It cannot establish that the imputation equals the latent time.
+Treating imputed times as exact in subsequent analyses can
+understate uncertainty. A single random draw per event still yields
+one completed dataset and leaves between-imputation variability
+unmeasured. Multiple imputation requires repeated completed datasets,
+an analysis of each, and pooling that reflects between-imputation
+uncertainty. Prefer direct analysis of the observed intervals when it
+answers the scientific question.
+
+## Practical recommendations
+
+| Situation | Approach to consider |
+|---|---|
+| The target is a survival curve, group comparison or regression that supports interval censoring | Analyse the observed intervals directly. See the nonparametric analysis and regression examples. |
+| A low-cost reference is needed, with limited data or no useful predictors | Use midpoint as a reference and assess sensitivity to the within-window distribution. |
+| Regional identification is important | Use marginal or conditional Turnbull, or PH with bounds. Examine attainment and availability before requesting a point value. |
+| One numeric predictor has sufficient local support | Consider conditional Turnbull and vary the bandwidth in a sensitivity assessment. |
+| Several predictors and a scientifically plausible PH structure are available | Use a compatible PH fit and check convergence and within-window representation. |
+| A plausible parametric time distribution is available | Compare AFT families and within-window rules. The fit supplies a full conditional law under its assumptions. |
+| The sample supports nonlinear patterns or interactions | Consider XGBoost AFT alongside simpler fits. Check out-of-sample behaviour, computational settings and the error law. |
+
+When imputation is needed, preserve the interval, original event
+status, chosen rule and diagnostics. Compare more than one credible
+engine or rule if the downstream result may depend on the assignment
+of event times. Related comparative work also highlights the
+distinction between recovering individual times and obtaining valid
+inference after single imputation (Soutinho and Meira-Machado, 2026).
+
+## References
+
+- Turnbull, B. W. (1976). The empirical distribution function with
+  arbitrarily grouped, censored and truncated data. *Journal of the Royal
+  Statistical Society, Series B*, 38(3), 290–295.
+  [DOI](https://doi.org/10.1111/j.2517-6161.1976.tb01597.x).
+- Finkelstein, D. M., and Wolfe, R. A. (1985). A semiparametric model for
+  regression analysis of interval-censored failure time data.
+  *Biometrics*, 41(4), 933–945. [DOI](https://doi.org/10.2307/2530965).
+- Barnwal, A., Cho, H., and Hocking, T. (2022). Survival regression with
+  accelerated failure time model in XGBoost. *Journal of Computational
+  and Graphical Statistics*, 31(4), 1292–1302.
+  [DOI](https://doi.org/10.1080/10618600.2022.2067548).
+- Soutinho, G., and Meira-Machado, L. (2026). Imputation strategies for
+  interval-censored data: from AFT models to machine learning and scaled
+  redistribution. *AIMS Mathematics*, 11(3), 5719–5737.
+  [DOI](https://doi.org/10.3934/math.2026235).

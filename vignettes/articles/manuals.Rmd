@@ -1,0 +1,15 @@
+---
+title: "Package manuals"
+---
+
+These manuals accompany SurvIC 1.0.0.
+
+- [User Guide (PDF)](../downloads/SurvIC-User-Guide-1.0.0.pdf).
+  An integrated presentation of the four vignettes. The imputation chapter
+  uses synthetic individual observation windows.
+- [Reference Manual (PDF)](../downloads/SurvIC-Reference-Manual-1.0.0.pdf).
+  The package reference based on the 26 help topics, including fitted formula transformations, plotting options and results diagnostics.
+
+Use the [online reference](../reference/index.html) to search by topic
+or function. The [vignettes](index.html) provide executable analyses and
+scientific interpretation.

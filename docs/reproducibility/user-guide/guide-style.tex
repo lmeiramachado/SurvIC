@@ -1,0 +1,54 @@
+\usepackage{titlesec,fancyhdr,pdflscape,caption,fvextra,newunicodechar}
+\definecolor{SurvTeal}{HTML}{006B72}
+\definecolor{SurvClay}{HTML}{A34120}
+\definecolor{SurvInk}{HTML}{263749}
+\definecolor{SurvSlate}{HTML}{64748B}
+\titleformat{\chapter}[display]
+  {\normalfont\bfseries\raggedright\color{SurvInk}}
+  {\Large\color{SurvTeal}\chaptertitlename\ \thechapter}{9pt}{\huge}
+\titlespacing*{\chapter}{0pt}{8pt}{20pt}
+% Keep a section that opens with a table with its first rows.
+\newcommand{\SurvKeepHeading}[1]{%
+  \par\begingroup\dimen0=\pagegoal\advance\dimen0 by -\pagetotal
+  \ifdim\dimen0<#1\baselineskip\newpage\fi\endgroup}
+\titleformat{\section}{\normalfont\Large\bfseries\color{SurvTeal}}
+  {\thesection}{.75em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries\color{SurvInk}}
+  {\thesubsection}{.75em}{}
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{SurvSlate} SurvIC User Guide}
+\fancyhead[R]{\small\color{SurvSlate}\ifnum\value{chapter}>0 Chapter \thechapter\fi}
+\fancyfoot[R]{\small\color{SurvSlate}\thepage}
+\renewcommand{\headrulewidth}{0.25pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[R]{\small\color{SurvSlate}\thepage}\renewcommand{\headrulewidth}{0pt}}
+\captionsetup{font=small,labelfont={bf,color=SurvTeal},textfont={color=SurvInk},skip=5pt}
+\setlength{\textfloatsep}{13pt plus 3pt minus 3pt}
+\setlength{\intextsep}{11pt plus 3pt minus 3pt}
+\setlength{\LTpre}{6pt}
+\setlength{\LTpost}{8pt}
+\renewcommand{\arraystretch}{1.13}
+\setlength{\emergencystretch}{4em}
+\tolerance=1400
+\AtBeginEnvironment{longtable}{\small}
+\fvset{breaklines=true,breakanywhere=true,breaksymbolleft={},breaksymbolright={}}
+\DefineVerbatimEnvironment{RCode}{Verbatim}
+  {fontsize=\small,breaklines=false,frame=leftline,rulecolor=\color{SurvTeal},formatcom=\color{SurvInk}}
+\DefineVerbatimEnvironment{ROutput}{Verbatim}
+  {fontsize=\small,frame=leftline,rulecolor=\color{SurvSlate},formatcom=\color{SurvSlate}}
+\newunicodechar{✓}{\ensuremath{\checkmark}}
+\newunicodechar{Δ}{\ensuremath{\Delta}}
+\newunicodechar{Λ}{\ensuremath{\Lambda}}
+\newunicodechar{β}{\ensuremath{\beta}}
+\newunicodechar{ε}{\ensuremath{\epsilon}}
+\newunicodechar{λ}{\ensuremath{\lambda}}
+\newunicodechar{μ}{\ensuremath{\mu}}
+\newunicodechar{σ}{\ensuremath{\sigma}}
+\newunicodechar{τ}{\ensuremath{\tau}}
+\newunicodechar{ᵀ}{\ensuremath{^{\mathsf T}}}
+\newunicodechar{₀}{\ensuremath{_0}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{∞}{\ensuremath{\infty}}
+\newunicodechar{≤}{\ensuremath{\le}}
+\newunicodechar{×}{\ensuremath{\times}}

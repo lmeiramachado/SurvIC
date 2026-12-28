@@ -1,0 +1,14 @@
+# Keep the release sources stable across Windows and Unix checkouts.
+/DESCRIPTION text eol=lf
+/NAMESPACE text eol=lf
+/R/*.R text eol=lf
+/man/*.Rd text eol=lf
+/vignettes/*.Rmd text eol=lf
+/tests/testthat/*.R text eol=lf
+/data-raw/*.R text eol=lf
+
+# The frozen R sources are stored as LF. Preserve the bytes of serialized data.
+/tests/testthat/fixtures/*.R text eol=lf
+*.rda -text
+*.rds -text
+*.RData -text

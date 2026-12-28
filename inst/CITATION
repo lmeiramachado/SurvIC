@@ -1,0 +1,20 @@
+authors <- eval(parse(text = meta[["Authors@R"]]))
+authors <- authors[vapply(authors, function(x) "aut" %in% x$role, logical(1))]
+title <- paste0(meta[["Package"]], ": ", meta[["Title"]])
+version_note <- paste("R package version", meta[["Version"]])
+# Year of the first public release, fixed across installations.
+citation_year <- "2026"
+
+bibentry(
+  bibtype = "Manual",
+  title = title,
+  author = authors,
+  year = citation_year,
+  url = "https://github.com/lmeiramachado/SurvIC",
+  note = version_note,
+  key = paste0(meta[["Package"]], "-", meta[["Version"]]),
+  textVersion = paste0(
+    paste(format(authors, include = c("given", "family")), collapse = ", "),
+    " (", citation_year, "). ", title, ". ", version_note, "."
+  )
+)

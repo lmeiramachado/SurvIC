@@ -1,0 +1,24 @@
+name: Report a problem
+description: Help reproduce a problem in SurvIC.
+body:
+  - type: textarea
+    id: example
+    attributes:
+      label: Reproducible example
+      description: Use synthetic data or included teaching data. Remove personal identifiers, patient data and local file paths.
+      render: r
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Observed and expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: R and package versions
+      description: Provide sessionInfo() and relevant optional package versions. Remove private fields before posting.
+    validations:
+      required: true

@@ -1,0 +1,714 @@
+---
+title: "Regression Models for Interval-Censored Data"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    self_contained: true
+    mathjax: null
+    pandoc_args: ["--mathml"]
+    fig_width: 6.4
+    fig_height: 3.4
+vignette: >
+  %\VignetteIndexEntry{Regression Models for Interval-Censored Data}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(fig.retina = 2, out.width = "100%")
+```
+
+## Introduction
+
+Regression relates survival to several predictors while retaining the
+information in each observed event interval. This guide fits a
+semiparametric proportional hazards (PH) model and four parametric
+accelerated failure time (AFT) models. It uses the fictional
+`bcSynthetic` cohort for multivariable regression and breast cosmesis
+for a two-group illustration when **MLEcens** is available. The analysis
+uses observed intervals and baseline covariates throughout.
+
+## Preparing regression data
+
+Use one row per subject. In `survival::Surv(left, right, type = "interval2")`,
+two distinct finite endpoints describe `(L, R]`. Use `-Inf` (or `NA`)
+as the lower endpoint for left censoring and `Inf` (or `NA`) as the upper
+endpoint for right censoring. These codes are valid observations.
+The default complete-case analysis omits rows missing an analysis
+variable and records their original positions. Use `na.action = na.fail`
+to require complete inputs. Invalid input is reported separately.
+Decide how to handle genuine missingness before comparing models.
+
+Both regression fits support left, interval and right censoring. Exact
+events, left truncation and time-dependent covariates fall outside
+their current fitting scope. A subsequent `survic_impute()` call can
+use a compatible fit for interval observations while leaving exact
+events and right-censored records unchanged. That ability belongs to the
+imputation procedure.
+
+[Getting Started](survic-introduction.html#add-covariates) uses the
+original node count, so its coefficient is for one additional node.
+Here `log2(1 + nodes)` allows a new node to have a larger effect on the
+linear predictor at low counts. One unit doubles `1 + nodes`, for
+example from one to three positive nodes. The event-time generator
+uses the same logarithm centred at `log2(3)`.
+
+Both regression methods support formula transformations. Prepared
+columns let this chapter refer to the same named coefficients throughout.
+Direct terms such as `poly()`, `splines::ns()` and `scale()` reuse their
+fitted basis or scaling for prediction, even for one new profile.
+
+```{r prepare}
+palette_surv <- c("#006B72", "#A34120", "#4C507F")
+library(SurvIC)
+data("bcSynthetic", package = "SurvIC")
+cohort <- transform(bcSynthetic,
+                    hormone = factor(hormone, levels = c("no", "yes")),
+                    log_nodes = log2(1 + nodes))
+form <- survival::Surv(left, right, type = "interval2") ~ log_nodes + hormone
+```
+
+With the usual treatment contrasts, `"no"` is the reference level of
+`hormone`. The indicator for `"yes"` compares it with that level while
+holding the node predictor fixed. The formula can include continuous
+predictors and factors simultaneously. Here time is measured in days
+from baseline, specified by `time_origin = 0`. The PH origin constrains
+the earliest possible event time. The parametric origin defines the
+zero of elapsed event time inside the log-time model. Its default
+when omitted is zero. Prediction times use the same units and time
+scale as the input endpoints.
+
+## Semiparametric proportional hazards regression
+
+The PH model relates the hazard, cumulative hazard and survival functions:
+$$
+\lambda(t\mid x)=\lambda_0(t)e^{\beta^\top x},\quad
+\Lambda(t\mid x)=\Lambda_0(t)e^{\beta^\top x},\quad
+S(t\mid x)=\exp\{-\Lambda(t\mid x)\}.
+$$
+
+The regression coefficients set multiplicative changes in the hazard.
+The baseline survival S₀ corresponds to the zero vector in the coded
+design. It has no prespecified parametric distribution. SurvIC
+estimates coefficients and nonnegative increments of Λ₀ at observed
+inspection times using the observed interval likelihood. At a time
+anchor, the fitted Λ₀ is the sum of the increments through that
+anchor. Multiplying it by exp(βᵀx) gives the cumulative hazard for
+profile x, and S(t | x) = exp[−Λ(t | x)] gives its survival probability.
+For an event interval `(L, R]` the likelihood contribution is
+`S(L | x) − S(R | x)`. Right censoring contributes `S(L | x)`. The
+model assumes time-constant hazard ratios and an ignorable observation
+and censoring mechanism given the covariates and the relevant observed
+history. The examples treat subjects as independent. See Finkelstein
+(1986) for PH regression with interval-censored data.
+
+```{r ph-reduced}
+ph <- survic_ph(form, cohort, time_origin = 0)
+print(ph)
+```
+
+The fit stores the named coefficients, the cumulative baseline
+hazard table, the observed log-likelihood and the convergence and
+identification diagnostics. `print()` summarizes the stored fit.
+`coef()` extracts the log hazard ratios. `summary()` can perform
+additional constrained fits for inference, as illustrated below.
+
+A larger model can incorporate other measured baseline characteristics.
+The following specification includes tumour grade, age, menopause,
+size and two receptor measurements alongside nodes and hormone therapy.
+We use the prespecified eight-covariate example on the same cohort.
+Grade and menopause enter as factors. The size term `log2(size / 25)`
+expresses doubling relative to 25 mm. A unit increase in
+`(log2(1 + prog_recp) - log2(26)) / 3` corresponds to three doublings
+of `1 + prog_recp`. The oestrogen receptor term uses one doubling of
+`1 + estrg_recp`. These terms follow the generator's covariate scales.
+A logarithm changes the functional form. Centring changes the reference
+point, and division by a constant changes the units.
+This fit illustrates adjustment and its computational cost.
+
+```{r ph-expanded}
+expanded <- transform(cohort, log_size = log2(size / 25),
+                      pr = (log2(1 + prog_recp) - log2(26)) / 3,
+                      er = log2(1 + estrg_recp))
+full_form <- update(form, . ~ . + grade + age + menopause + log_size + pr + er)
+ph_full <- survic_ph(full_form, expanded, time_origin = 0)
+```
+
+```{r ph-full-coefficients}
+contrast <- c(
+  log_nodes = "Doubling of 1 + nodes",
+  hormoneyes = "Hormone therapy vs no hormone therapy",
+  grade2 = "Grade 2 vs grade 1",
+  grade3 = "Grade 3 vs grade 1",
+  age = "Age per year",
+  menopausepost = "Postmenopausal vs premenopausal",
+  log_size = "Doubling of tumour size",
+  pr = "Eightfold increase in 1 + progesterone receptor measure",
+  er = "Doubling of 1 + oestrogen receptor measure"
+)
+full_beta <- coef(ph_full)
+full_coefficients <- data.frame(
+  Contrast = unname(contrast[names(full_beta)]),
+  Coefficient = unname(full_beta), HR = unname(exp(full_beta))
+)
+knitr::kable(full_coefficients, digits = 3, row.names = FALSE,
+             caption = "Nine regression components in the eight-covariate PH model.")
+```
+
+Hormone therapy, grade and menopausal status use no therapy, grade 1
+and premenopausal status as their reference categories. The size term
+is `log2(size / 25)`. The progesterone receptor term is
+`(log2(1 + prog_recp) − log2(26)) / 3`, so one unit corresponds to
+three doublings of `1 + prog_recp`. The oestrogen receptor term
+`log2(1 + estrg_recp)` uses one doubling.
+
+The node hazard ratio is
+`r sprintf("%.2f", exp(coef(ph)[["log_nodes"]]))` in the reduced model
+and `r sprintf("%.2f", exp(coef(ph_full)[["log_nodes"]]))` in the
+expanded model. The corresponding ratios for hormone therapy are
+`r sprintf("%.2f", exp(coef(ph)[["hormoneyes"]]))` and
+`r sprintf("%.2f", exp(coef(ph_full)[["hormoneyes"]]))`. Each ratio
+holds the other variables in its model fixed. These comparisons
+describe associations in a fictional population. The changes in
+estimates alone cannot establish confounding or a causal effect.
+
+## Interpretation of coefficients and inference
+
+For a one-unit increase in a predictor, holding the other terms fixed,
+`exp(β)` is the fitted hazard ratio. A ratio above one indicates a
+higher instantaneous rate among subjects still at risk, below one
+indicates a lower rate, and one indicates equal hazards under the model.
+The hazard ratio does not give a ratio of cumulative event
+probabilities. This distinction matters even when the PH model fits
+well. In the reduced synthetic model the estimated ratio for hormone
+therapy versus no hormone therapy is
+`r sprintf("%.2f", exp(coef(ph)[["hormoneyes"]]))` at fixed node count.
+
+The PH summary uses profile likelihood ratio (LR) tests for a zero
+coefficient and profile intervals by default. These use a chi-squared
+approximation under a regular, identifiable fit with independent
+subjects and ignorable inspection given the covariates. Bootstrap
+standard errors require an explicit `vcov()` call. It resamples
+individuals and refits the coefficients and baseline. Keep the matrix
+and its `bootstrap` attribute to reuse that calculation, for example
+in `summary()` or a Wald interval from `confint()`.
+
+To illustrate inference at low computational cost, consider 40
+subjects with one inspection each at day 365. These are
+**current-status data**, since the single inspection records only
+whether the event has occurred by that time. At the inspection,
+10 of 20 subjects in group A and 6 of 20 in group B have experienced
+the event. Their event times are left censored. The remaining subjects
+are right censored. The 39 bootstrap draws serve only to illustrate
+the workflow. In a scientific analysis, use substantially more
+replicates and assess the stability of the standard error as the
+number of draws grows.
+
+```{r ph-inference}
+one_visit <- data.frame(
+  group = factor(rep(c("A", "B"), each = 20)),
+  event_by_visit = c(rep(c(TRUE, FALSE), each = 10),
+                     rep(TRUE, 6), rep(FALSE, 14))
+)
+one_visit <- transform(one_visit, left = ifelse(event_by_visit, -Inf, 365),
+                       right = ifelse(event_by_visit, 365, Inf))
+ph_demo <- survic_ph(
+  survival::Surv(left, right, type = "interval2") ~ group,
+  one_visit, time_origin = 0
+)
+boot <- vcov(ph_demo, B = 39L, seed = 371L)
+ph_summary <- summary(ph_demo, bootstrap = boot)
+ph_table <- with(ph_summary$table, data.frame(
+  Contrast = "B vs A", Coefficient = estimate, HR = hazard_ratio,
+  "Bootstrap SE" = se, "95% HR lower" = lower, "95% HR upper" = upper,
+  "LR p" = format.pval(p.value, digits = 3), check.names = FALSE
+))
+knitr::kable(ph_table, digits = 3)
+```
+
+At the common inspection, the event proportions for groups A and B are
+`r paste(tapply(one_visit$event_by_visit, one_visit$group, mean), collapse = " and ")`.
+Since $\Lambda=-\log(1-p)$ for event probability $p$, the analytic
+hazard ratio B versus A is the ratio of their cumulative hazards. The
+fitted hazard ratio is `r sprintf("%.3f", ph_table$HR)`. The 95% profile
+interval spans 1 and the LR p-value is `r ph_table[["LR p"]]`, so the data give limited evidence
+against equal hazards in this illustration.
+
+The standard error describes variation of the log hazard ratio across
+bootstrap refits. The confidence interval and p-value in this table
+come from profile likelihood. An unavailable bootstrap standard error
+can therefore coexist with available LR results. Examine the number
+and causes of failed replicates in `attr(boot, "bootstrap")`. The
+package withholds regular bootstrap covariance when persistent
+replicate losses remain. A failed profile search leaves the affected
+endpoint unavailable. These diagnostics matter more than the number
+of digits in the table.
+
+## Parametric survival regression
+
+Let $T^*$ be elapsed event time from the specified origin. The AFT model is
+$$
+\log T^* = \alpha+\beta^\top x+\sigma\varepsilon,\qquad \sigma>0 .
+$$
+The location is $\alpha+\beta^\top x$, where $\alpha$ is the intercept
+and $x$ is the covariate vector. The dimensionless scale $\sigma$
+describes residual spread on the log-time scale, and the standardized
+error $\varepsilon$ determines the parametric family. Holding other model terms fixed,
+`exp(β)` multiplies every elapsed event-time quantile for a one-unit
+increase in its predictor. A positive AFT slope implies later event
+times. A positive PH slope implies higher instantaneous hazard.
+
+```{r ph-vs-aft, fig.cap="Figure 1. Illustrative PH and AFT departures from the same reference survival curve. The PH contrast multiplies the hazard, while the AFT contrast multiplies elapsed event-time quantiles. The curves are specified for illustration.", fig.alt="Two panels show a reference survival curve and either a higher hazard or a longer time scale."}
+t <- seq(0, 12, length.out = 241)
+s0 <- function(t) 1 / (1 + (t / 4)^2)
+old_par <- par(mfrow = c(1, 2), mar = c(2.9, 3.1, 2, 1.3),
+               oma = c(1.6, 1.5, 0, 0))
+for (comparison in c("Proportional hazards", "Accelerated failure time")) {
+  is_ph <- comparison == "Proportional hazards"
+  alternative <- if (is_ph) s0(t)^1.6 else s0(t / 1.6)
+  plot(t, s0(t), type = "l", col = palette_surv[1], lwd = 2,
+       main = comparison, cex.main = 0.95, xlab = "", ylab = "",
+       ylim = c(0, 1), las = 1)
+  lines(t, alternative, col = palette_surv[2], lwd = 2, lty = 2)
+  legend("topright", c("Reference", if (is_ph) "Hazard × 1.6" else "Time × 1.6"),
+         col = palette_surv[1:2], lty = 1:2, lwd = 2, bty = "n", cex = 0.87)
+}
+mtext("Elapsed time (illustrative units)", side = 1, outer = TRUE, line = 0.2)
+mtext("Survival probability", side = 2, outer = TRUE, line = 0.2)
+par(old_par)
+```
+
+The dashed PH curve in Figure 1 uses a larger hazard, whereas the dashed
+AFT curve stretches the same reference distribution along the time axis.
+For Weibull and exponential models both representations hold. Under
+Weibull, $k=1/\sigma$ is the shape and $\exp(\alpha+\beta^\top x)$ is the
+time-scale parameter. The corresponding PH slope is $-k\beta$. At elapsed
+time $t^*$ the cumulative hazard is
+$\{t^*/\exp(\alpha+\beta^\top x)\}^{k}$. Exponential fixes $\sigma=k=1$. For these two families, `coef(fit, scale = "ph")`
+extracts the transformed coefficients. PH intervals and covariance
+account for estimation of σ when it is free. The log-normal and
+log-logistic models are interpreted on the AFT scale.
+
+## Choosing a parametric distribution
+
+The distribution controls the baseline hazard shape and how the model
+interpolates and extrapolates event times. The fit assumes a correctly
+specified conditional distribution and an ignorable observation or
+censoring mechanism conditional on the predictors.
+
+| Distribution | Error law and scale | Hazard shape | Modelling implication |
+|---|---|---|---|
+| Exponential | Minimum extreme-value, σ fixed at 1 | Constant | Parsimonious when event rates remain approximately constant over elapsed time. |
+| Weibull | Minimum extreme-value, free σ | Increasing for k > 1, decreasing for k < 1 | Allows monotone time trends. A peak in the hazard calls for a different family. |
+| Log-normal | Standard normal, free σ | Rises and then falls | Allows a peak and a longer tail relative to an exponential decay. |
+| Log-logistic | Standard logistic, free σ | Peaks for k > 1, decreases for k ≤ 1 | Allows a peak or decline and has a power-law survival tail. |
+
+The AFT coefficient vector includes an intercept for log-time
+location. For a fit with free σ, `coef(fit, include_scale = TRUE)`
+also returns `log_sigma`. For the log-logistic family, `1/σ` serves
+as a shape parameter and the time scale $\exp(\alpha+\beta^\top x)$ is the
+median. For log-normal it is also the median, and σ is the standard
+deviation of log time. It is the usual time-scale parameter for
+Weibull, and the mean under exponential.
+
+```{r hazard-shapes, fig.height=4.6, fig.cap="Figure 2. Illustrative hazards with time-scale parameter 10. Weibull shapes are 1.5 and 0.7, log-logistic shapes are 2 and 0.7, and log-normal has log-time standard deviation 0.75. The time axis starts at 0.5 and extends beyond the maxima of both peaked examples.", fig.alt="Four panels on common axes show the constant exponential hazard, increasing and decreasing Weibull hazards, a peaked log-normal hazard, and peaked and decreasing log-logistic hazards."}
+t <- seq(0.5, 36, length.out = 401)
+scale_time <- 10
+log_sd <- 0.75
+u <- log(t / scale_time) / log_sd
+weibull_hazard <- function(k) (k / scale_time) * (t / scale_time)^(k - 1)
+loglogistic_hazard <- function(k) k * plogis(k * log(t / scale_time)) / t
+hazards <- list(
+  Exponential = list("Constant" = rep(1 / scale_time, length(t))),
+  Weibull = list("Shape 1.5" = weibull_hazard(1.5),
+                 "Shape 0.7" = weibull_hazard(0.7)),
+  "Log-normal" = list(
+    "SD 0.75" = dnorm(u) / (log_sd * t * pnorm(u, lower.tail = FALSE))
+  ),
+  "Log-logistic" = list("Shape 2" = loglogistic_hazard(2),
+                         "Shape 0.7" = loglogistic_hazard(0.7))
+)
+old_par <- par(mfrow = c(2, 2), mar = c(2.6, 3.3, 1.9, 1.1),
+               oma = c(1.7, 1.5, 0, 0))
+for (family in names(hazards)) {
+  curves <- hazards[[family]]
+  matplot(t, do.call(cbind, curves), type = "l", lwd = 2,
+          col = palette_surv[1:2], lty = 1:2, main = family,
+          xlab = "", ylab = "", xaxs = "i", ylim = c(0, 0.30), las = 1)
+  if (length(curves) > 1L) {
+    legend("topleft", names(curves), col = palette_surv[1:2],
+           lwd = 2, lty = 1:2, bty = "n", cex = 0.82)
+  }
+}
+mtext("Elapsed time (illustrative units)", side = 1, outer = TRUE, line = 0.2)
+mtext("Hazard (per time unit)", side = 2, outer = TRUE, line = 0.2)
+par(old_par)
+```
+
+Figure 2 shows a constant rate, monotone changes, and a rise
+followed by a decline. Changing the Weibull shape from 1.5 to
+0.7 reverses the direction of change. The log-logistic shape of 2
+produces a peak, while shape 0.7 produces a decrease. Both peaked
+curves decline visibly over this window. These curves are
+algebraic examples with chosen parameters.
+
+Fit every family to the same observations and formula. We use Weibull
+for subsequent examples about interpretation and prediction because it
+links AFT and PH slopes and has a free shape. The model comparison
+below evaluates all four fitted families separately.
+
+```{r fit-aft}
+families <- c("exponential", "weibull", "lognormal", "loglogistic")
+aft_fits <- setNames(lapply(families, function(family) {
+  survic_parametric(form, cohort, dist = family, time_origin = 0)
+}), families)
+weibull <- aft_fits[["weibull"]]
+weibull_summary <- summary(weibull)
+weibull_terms <- weibull_summary$coefficients[c("log_nodes", "hormoneyes"), ]
+aft_table <- with(weibull_terms, data.frame(
+  Term = rownames(weibull_terms), Coefficient = estimate,
+  "Observed SE" = se_observed,
+  "Time ratio" = time_ratio, "95% TR lower" = time_ratio_lower,
+  "95% TR upper" = time_ratio_upper, "LR p" = format.pval(p.value_lr, digits = 3),
+  check.names = FALSE
+))
+knitr::kable(aft_table, digits = 3,
+             caption = "Weibull AFT slopes and profile inference.")
+```
+
+The fitted time ratio for doubling `1 + nodes` is
+`r sprintf("%.2f", weibull_terms[["time_ratio"]][1])`, at fixed hormone
+therapy. Under the fitted AFT model that factor applies to each
+elapsed event-time quantile. At fixed node count, the fitted time
+ratio for hormone therapy versus no therapy is
+`r sprintf("%.2f", weibull_terms[["time_ratio"]][2])`, corresponding to
+about `r round(100 * (weibull_terms[["time_ratio"]][2] - 1))`% longer
+times at each quantile measured from the time origin. Both contrasts
+are model-based associations in the fictional cohort. The SE uses the inverse observed
+information. The interval and test use profile likelihood. This
+distinction remains if Wald intervals are requested. Unresolved
+existence, weak information or failure of a constrained fit can make
+inference unavailable even when the optimizer returns estimates.
+
+Use `print(summary(fit), details = TRUE)` when you need fitting
+diagnostics and all likelihood-ratio tests, including the intercept and
+scale. The compact printout focuses on covariate tests. Confidence limit
+matrices display their method and scale. The full values and diagnostic
+attributes remain available for numerical use.
+
+## Predicting survival distributions
+
+The two reduced fits use the same predictors. To compare their
+predictions, use observed node counts of 0, 1 and 4 and hold hormone
+therapy at `"no"`. The counts were chosen from the ordinary range of
+the predictor before examining the model predictions. The new data
+contain the prepared covariates and reuse the factor levels.
+
+```{r profiles}
+nodes <- c(0, 1, 4)
+profiles <- data.frame(log_nodes = log2(1 + nodes),
+                       hormone = factor(rep("no", 3),
+                                        levels = levels(cohort$hormone)),
+                       row.names = c("0 nodes", "1 node", "4 nodes"))
+horizons <- c(365, 1095, 1825)
+ph_pred <- predict(ph, newdata = profiles, times = horizons, type = "bounds")
+aft_pred <- predict(weibull, newdata = profiles, times = horizons,
+                    type = "survival")
+prediction_table <- data.frame(
+  Profile = rownames(profiles)[ph_pred$profile_index], Day = ph_pred$time,
+  "PH lower" = ph_pred$lower, "PH upper" = ph_pred$upper,
+  "Weibull survival" = aft_pred$survival, check.names = FALSE
+)
+five_year <- subset(prediction_table, Day == 1825)
+knitr::kable(prediction_table, digits = 3)
+```
+
+The PH columns give pointwise identification limits conditional on
+the fitted baseline at its anchor times and on the fitted
+coefficients. The two limits can differ between anchors because the
+location of a jump is unresolved. `type = "bounds"` returns a point
+only where the limits coincide. `"step"` puts the jump at the right
+anchor. `"linear"` interpolates the **cumulative baseline hazard**
+before converting it to survival. This differs from uniformly
+spreading Turnbull mass over a bounded region. With residual survival
+after the last anchor, conventional PH predictions in that tail are
+unavailable. The limits in the table describe identification, not
+confidence intervals.
+
+The Weibull column gives one fitted probability per profile and
+horizon. Its parametric form specifies survival between inspection
+times and after the last inspection, where predictions become
+extrapolations. Day 1,825 lies within the observed time range here but
+has less supporting follow-up than the earlier horizons. A precise
+number on the screen cannot compensate for sparse late observations
+or an inappropriate tail shape.
+
+At five years (day 1,825), the Weibull event-free probabilities are
+`r paste(sprintf("%.1f%%", 100 * five_year[["Weibull survival"]]), collapse = ", ")`
+for zero, one and four positive nodes, respectively. The corresponding
+PH limits are
+`r paste(sprintf("%.1f–%.1f%%", 100 * five_year[["PH lower"]], 100 * five_year[["PH upper"]]), collapse = ", ")`.
+The Weibull points fall between the PH limits here. Those limits
+describe identification conditional on the fitted PH baseline and
+coefficients. Separately fitted parametric predictions need not
+fall within them.
+
+```{r predicted-curves, fig.height=3.7, fig.cap="Figure 3. Predicted event-free survival for three node counts without hormone therapy in the fictional cohort. Both fits use the same covariates and axes. The PH panel uses the step convention and the Weibull panel uses the fitted continuous survival function.", fig.alt="Two panels compare semiparametric PH step predictions and continuous Weibull predictions for 0, 1, and 4 positive nodes."}
+old_par <- par(mfrow = c(1, 2), mar = c(2.7, 3.1, 2, 1.5),
+               oma = c(1.7, 1.4, 0, 0))
+ph_plot <- plot(ph, newdata = profiles, type = "step", xlim = c(0, 1825),
+                ylim = c(0, 1), col = palette_surv, lwd = 2, legend = FALSE,
+                xlab = "", ylab = "", main = "Semiparametric PH", las = 1)
+legend("bottomleft", rownames(profiles), col = palette_surv, lwd = 2,
+       bty = "n", cex = 0.85)
+aft_plot <- plot(weibull, newdata = profiles, type = "survival", xlim = c(0, 1825),
+                 ylim = c(0, 1), col = palette_surv, lty = 1:3, lwd = 2,
+                 legend = FALSE, xlab = "", ylab = "",
+                 main = "Weibull AFT", las = 1)
+legend("bottomleft", rownames(profiles), col = palette_surv, lwd = 2, lty = 1:3,
+       bty = "n", cex = 0.85)
+mtext("Days since baseline", side = 1, outer = TRUE, line = 0.2)
+mtext("Survival probability", side = 2, outer = TRUE, line = 0.2)
+par(old_par)
+```
+
+Figure 3 shows lower fitted event-free survival with more positive
+nodes in both models. It also shows how each model treats the timing
+of changes between inspections. The conditional Turnbull estimator in
+the [nonparametric analysis](survic-nonparametric.html) uses local weights in one numeric covariate.
+These regressions instead relate multiple predictors through a
+specified transformation of the survival distribution.
+
+### Medians and extrapolation
+
+The fitted parametric model also supports prediction of cumulative
+probability, density, hazard and quantiles. For example, the day-scale
+median uses `type = "quantile"` with `probs = 0.5`. Reuse the
+four fits to compare how their tail assumptions affect the
+predicted medians.
+
+```{r medians}
+endpoints <- c(cohort[["left"]], cohort[["right"]])
+last_inspection <- max(endpoints[is.finite(endpoints)])
+family_labels <- c("Exponential", "Weibull", "Log-normal", "Log-logistic")
+median_by_family <- lapply(aft_fits, predict, newdata = profiles,
+                           type = "quantile", probs = 0.5)
+medians <- median_by_family[["weibull"]]
+median_values <- vapply(median_by_family, function(x) x$quantile,
+                        numeric(nrow(profiles)))
+is_extrapolated <- median_values > last_inspection
+median_labels <- matrix(
+  sprintf("%.0f%s", median_values, ifelse(is_extrapolated, "*", "")),
+  nrow = nrow(profiles), dimnames = list(NULL, family_labels)
+)
+knitr::kable(data.frame(Profile = rownames(profiles), median_labels,
+                        check.names = FALSE),
+             row.names = FALSE,
+             caption = "Predicted medians in days. An asterisk marks extrapolation.")
+```
+
+All four models place the medians for zero and one positive node
+beyond the last observed inspection at day `r last_inspection`.
+For zero nodes, the model choice shifts the extrapolated median
+by about `r round(diff(range(median_values[1, ])))` days. The
+four-node medians lie within the observed time range and differ
+by about `r round(diff(range(median_values[3, ])))` days. This
+contrast illustrates the sensitivity of late predictions to the
+assumed event-time distribution.
+
+## Comparing fitted models
+
+The four parametric fits use the same observed censoring intervals
+and independent subjects. `logLik()` returns the fitted likelihood on
+the log scale and its parameter count. All models count the intercept
+and slopes, with one additional parameter where σ is free. `nobs()`
+counts fitted subjects. The standard R generics use these quantities
+for `AIC = −2 logLik + 2 d` and `BIC = −2 logLik + log(n) d`.
+
+```{r model-comparison}
+criteria <- data.frame(
+  Distribution = families,
+  LogLik = vapply(aft_fits, function(x) as.numeric(logLik(x)), 0),
+  Parameters = vapply(aft_fits, function(x) attr(logLik(x), "df"), 0L),
+  AIC = vapply(aft_fits, AIC, 0),
+  BIC = vapply(aft_fits, BIC, 0),
+  row.names = NULL
+)
+criteria[["ΔAIC"]] <- criteria[["AIC"]] - min(criteria[["AIC"]])
+knitr::kable(criteria, digits = 2, row.names = FALSE)
+```
+
+Weibull has the lowest AIC. The log-logistic AIC is only
+`r sprintf("%.2f", criteria[criteria[["Distribution"]] == "loglogistic", "ΔAIC"])`
+units higher. With a difference below one unit, the fitted criteria
+offer little reason for a strong preference between those two
+families. The criteria trade off fit to the observed intervals and
+model dimension. Performance in new samples requires separate
+validation. Compare criteria only across models with the same observations,
+response definition, time units, time origin, and likelihood convention.
+These fits give each subject unit weight. For semiparametric PH, the fitted
+nonparametric baseline leaves the effective dimension unspecified. AIC
+and BIC return `NA` for that fit, even in a mixed model comparison.
+
+### Compare fitted curves for the same groups
+
+When **MLEcens** is available, use time to breast retraction in the
+cosmesis data (Finkelstein and Wolfe, 1985). Recode upper endpoint
+100 as right censoring. Treatment code 0 denotes radiotherapy alone
+(RT) and 1 denotes radiotherapy plus chemotherapy (RT + CT).
+Without **MLEcens**, use the two hormone groups in the fictional
+cohort. Fit a separate Turnbull curve by group and a PH regression
+with group as its only predictor. This compares estimates of the
+same group-specific distributions.
+
+The companion demonstration script
+also compares Turnbull, semiparametric PH and Weibull AFT fits with
+**icenReg** (Anderson-Bergman, 2017) when that package is installed.
+For meaningful comparisons, align the observations, endpoint coding,
+covariates and parameterization.
+
+```{r group-fits}
+has_cosmesis <- requireNamespace("MLEcens", quietly = TRUE)
+if (has_cosmesis) {
+  example_data <- new.env()
+  data("cosmesis", package = "MLEcens", envir = example_data)
+  raw <- example_data$cosmesis
+  observed <- data.frame(left = raw[, "x1"],
+                         right = ifelse(raw[, "x2"] == 100, Inf, raw[, "x2"]),
+                         group = factor(raw[, "tr"], levels = c(0, 1),
+                                        labels = c("RT", "RT + CT")))
+  group_window <- c(0, 48)
+  time_label <- "Months of follow-up"
+} else {
+  observed <- transform(cohort, group = factor(hormone, levels = c("no", "yes"),
+                                               labels = c("No hormone",
+                                                          "Hormone")))
+  group_window <- c(0, 1800)
+  time_label <- "Days since baseline"
+}
+group_form <- survival::Surv(left, right, type = "interval2") ~ group
+grouped <- turnbull_by(group_form, observed, time_origin = 0)
+group_ph <- survic_ph(group_form, observed, time_origin = 0)
+logLik(group_ph)
+nobs(group_ph)
+group_profiles <- data.frame(
+    group = factor(levels(observed$group), levels = levels(observed$group)),
+                             row.names = levels(observed$group))
+```
+
+```{r group-curves, fig.height=3.5, fig.cap=if (has_cosmesis) "Figure 4. Group-specific Turnbull estimates and group-only PH predictions for breast retraction-free survival. Both panels use the step convention." else "Figure 4. Group-specific Turnbull estimates and group-only PH predictions for recurrence-free survival in the fictional cohort. Both panels use the step convention.", fig.alt="Two panels compare the Turnbull and proportional hazards representations for the same two groups."}
+old_par <- par(mfrow = c(1, 2), mar = c(2.7, 3.2, 2, 1.5),
+               oma = c(1.7, 1.4, 0, 0))
+group_tb_plot <- plot(grouped, type = "step", xlim = group_window, ylim = c(0, 1),
+                      col = palette_surv[1:2], lwd = 2, legend = "bottomleft",
+                      legend_cex = 0.82, xlab = "", ylab = "",
+                      main = "Turnbull", las = 1)
+group_ph_plot <- plot(group_ph, newdata = group_profiles, type = "step",
+                      xlim = group_window, ylim = c(0, 1), col = palette_surv[1:2],
+                      lwd = 2, legend = FALSE, xlab = "", ylab = "",
+                      main = "Group-only PH", las = 1)
+legend("bottomleft", rownames(group_profiles), col = palette_surv[1:2], lwd = 2,
+       cex = 0.82, bty = "n")
+mtext(time_label, side = 1, outer = TRUE, line = 0.2)
+mtext("Survival probability", side = 2, outer = TRUE, line = 0.2)
+par(old_par)
+```
+
+The PH panel imposes a common baseline and a constant hazard ratio
+across groups. The Turnbull estimates can change independently by
+group. Side-by-side comparison shows the effect of this restriction
+on fitted shapes. The fitted hazard ratio for
+`r levels(observed[["group"]])[2]` versus `r levels(observed[["group"]])[1]`
+is `r sprintf("%.2f", exp(coef(group_ph)))`. The curve comparison is
+descriptive, with identification limitations
+for both step representations. It provides neither a test of
+proportionality nor evidence of a causal treatment effect.
+
+## Model diagnostics and convergence
+
+For PH, check `converged` and `status` and inspect the baseline
+KKT residual and the coefficient gradient residual. KKT measures
+whether the fitted baseline meets the constrained optimality
+conditions. The residuals in this table use the optimizer's
+coordinates. The identification status summarizes the available
+evidence. A finite stationary result is based on local diagnostics.
+
+```{r diagnostics}
+ph_diagnostics <- function(fit, label) {
+  d <- fit$diagnostics
+  data.frame(Model = label, Status = fit$status, Iterations = fit$iterations,
+             "Base KKT" = fit$kkt_residual,
+             "Coefficient residual" = fit$beta_residual,
+             Identification = d$identification$status, check.names = FALSE)
+}
+ph_diag <- rbind(ph_diagnostics(ph, "Nodes + hormone"),
+                 ph_diagnostics(ph_full, "Eight covariates"),
+                 ph_diagnostics(group_ph, "Group only"))
+ph_diag_display <- transform(ph_diag, `Base KKT` = sprintf("%.2e", `Base KKT`),
+                             `Coefficient residual` =
+                               sprintf("%.2e", `Coefficient residual`))
+knitr::kable(ph_diag_display, caption = "Semiparametric PH fit diagnostics.")
+param_diag <- do.call(rbind, lapply(aft_fits, function(fit) data.frame(
+  Distribution = fit$family, Fit = fit$status, Existence = fit$existence$status,
+  stringsAsFactors = FALSE
+)))
+rownames(param_diag) <- NULL
+knitr::kable(param_diag, caption = "Parametric fit diagnostics.")
+```
+
+For parametric fits, check the optimizer and the evidence for existence
+and identification. A small score describes numerical stationarity.
+Separation, scale collapse, weak or singular observed information
+and inconclusive existence are different reasons to withhold regular
+inference. The fitted object and `summary()` preserve fit and
+profile-endpoint statuses, and `vcov()` reports unavailable covariance
+with a status attribute.
+
+The fitted Weibull example gives a likelihood-ratio statistic of
+`r sprintf("%.3f", weibull_summary$coefficients["(Intercept)", "lr"])`
+for a zero log-time intercept, with one degree of freedom. The
+positive p-value rounds to zero in double precision. Compute the
+upper tail directly with `pchisq(..., lower.tail = FALSE, log.p = TRUE)`
+to obtain a log p-value of
+`r sprintf("%.4f", stats::pchisq(weibull_summary$coefficients["(Intercept)", "lr"], df = 1, lower.tail = FALSE, log.p = TRUE))`.
+Changing the units of time changes the meaning of a zero intercept.
+Without a prespecified reference time, this null rarely addresses a
+scientific question.
+
+If a fit stalls or reaches its iteration limit, check the units and
+scale of predictors, sparse factor levels, collinearity and whether the
+specification is supportable with the available inspection patterns.
+Read the documented controls before changing them. For PH, weak
+identification can leave exploratory predictions available with
+diagnostics, whereas separation or failed optimization can make
+them unavailable. Parametric prediction requires a regular fit.
+Convergence alone cannot validate proportional hazards, the error
+distribution or the inspection assumptions.
+
+## Practical recommendations
+
+| Analysis target | Approach |
+|---|---|
+| Describe observed survival in a population or groups | Use Turnbull bounds and explicitly label any step or linear representation. |
+| Estimate conditional hazard ratios while leaving the baseline distribution unspecified | Use semiparametric PH. Examine fit diagnostics and the support for prediction. |
+| Estimate conditional time ratios or predict a full distribution under a specified shape | Use parametric AFT. Compare plausible families on the same intervals and inspect tail sensitivity. |
+
+Analyse the observed intervals directly when a method supports the
+scientific question. [Getting Started with SurvIC](survic-introduction.html#preparing-interval-censored-data)
+covers input conventions. [Nonparametric Survival Estimation and Comparison](survic-nonparametric.html#identification-limits-and-curve-representations)
+develops nonparametric identification and curve representations.
+[Imputation of Interval-Censored Survival Times](survic-imputation.html#proportional-hazards-imputation)
+shows how to reuse PH and AFT fits to impute plausible times within the
+original observation windows.
+
+## References
+
+- Finkelstein, D. M. (1986). A proportional hazards model for
+  interval-censored failure time data. *Biometrics*, 42(4), 845–854.
+  [DOI](https://doi.org/10.2307/2530698).
+- Finkelstein, D. M., and Wolfe, R. A. (1985). A semiparametric model for
+  regression analysis of interval-censored failure time data.
+  *Biometrics*, 41(4), 933–945. [DOI](https://doi.org/10.2307/2530965).
+- Anderson-Bergman, C. (2017). icenReg: Regression Models for Interval
+  Censored Data in R. *Journal of Statistical Software*, 81(12), 1–23.
+  [DOI](https://doi.org/10.18637/jss.v081.i12).

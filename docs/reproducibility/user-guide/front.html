@@ -1,0 +1,24 @@
+<h1 class="unnumbered" id="preface">Preface</h1>
+<p>Many studies ascertain an event at discrete visits. A participant who is event-free at one visit and has experienced the event by the next contributes an observation window. That window contains information about the event time even though the time itself was never recorded.</p>
+<p>SurvIC brings four analysis workflows into one R package. It estimates event-time distributions, compares groups, models associations with covariates, and supplies single imputations for analyses that require one time per event. The chapters proceed from a first fit to nonparametric inference, regression and imputation. Each chapter builds on recorded observation windows and uses executable examples to show which conclusions depend on the data or on assumptions about event timing.</p>
+<p>The real breast cosmesis example illustrates inspection-time data and is obtained from the optional MLEcens package. The fictional breast cancer cohort supplies a common teaching dataset for the four chapters. Its latent event times are stored separately and used only when assessing imputation accuracy.</p>
+<p>This guide emphasizes workflows and interpretation. The separate <em>SurvIC Reference Manual</em> gives argument definitions, return values, method details and help examples for the installed package.</p>
+<h2 id="acknowledgements" class="unnumbered">Acknowledgements</h2>
+<p>The authors gratefully acknowledge the institutional support of the Centre of Mathematics (CMAT), University of Minho, and Research on Economics, Management and Information Technologies (REMIT), Portucalense University, Portugal.</p>
+<div class="insert-contents"></div>
+<h1 class="unnumbered" id="notation-and-conventions">Notation and conventions</h1>
+<table><thead><tr><th>Notation</th><th>Meaning in this guide</th></tr></thead><tbody>
+<tr><td><em>T</em></td><td>Event time on the study time scale.</td></tr>
+<tr><td><em>L, R</em></td><td>Lower and upper observation endpoints. A finite inspection window is open on the left and closed on the right.</td></tr>
+<tr><td><em>X, x</em></td><td>A covariate or covariate vector, and a particular value or profile.</td></tr>
+<tr><td><em>S(t)</em>, <em>S(t | x)</em></td><td>Probability that the event time exceeds <em>t</em>, marginally or conditional on the specified profile.</td></tr>
+<tr><td>Λ<em>(t | x)</em></td><td>Cumulative hazard through time <em>t</em> for a profile.</td></tr>
+<tr><td>PH, AFT</td><td>Proportional hazards and accelerated failure time.</td></tr>
+<tr><td>NPMLE</td><td>Nonparametric maximum likelihood estimator.</td></tr>
+<tr><td>RMST</td><td>Restricted mean survival time. Check the starting time and horizon for a restricted survival area.</td></tr>
+<tr><td>MAE, RMSE</td><td>Mean absolute error and root mean squared error.</td></tr>
+</tbody></table>
+<p>An exact observation specifies <em>T</em>. A right-censored record establishes <em>T &gt; L</em>. A left-censored record establishes <em>T ≤ R</em>. An interval-censored record establishes <em>L &lt; T ≤ R</em>. A documented time origin restricts the possible event times where the model uses it.</p>
+<p>Identification bounds describe possible values conditional on the fitted information and its assumptions. Sampling confidence intervals quantify a different source of uncertainty. A linear Turnbull representation allocates fitted mass over a finite region, while linear PH prediction interpolates the cumulative baseline hazard. The chapters explain the conventions at the points where they are used.</p>
+
+<div class="start-chapters"></div>

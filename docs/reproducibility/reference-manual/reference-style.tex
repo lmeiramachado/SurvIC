@@ -1,0 +1,25 @@
+% Keep Rd2pdf's sections, examples, cross-references, and index.
+% Adapt the generated layout for A4 without modifying the source Rd files.
+\usepackage[a4paper,margin=21mm,headheight=15pt]{geometry}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{}
+\usepackage{fvextra}
+\fvset{breaklines=true,breakanywhere=true,breaksymbolleft={},breaksymbolright={},fontsize=\small}
+\RecustomVerbatimEnvironment{verbatim}{Verbatim}{}
+\DefineVerbatimEnvironment{ExampleCode}{Verbatim}{}
+\setlength{\emergencystretch}{5em}
+\AtBeginDocument{\sloppy}
+% Keep long method aliases in the index readable.
+\makeatletter
+\let\SurvIC@twocolumn\twocolumn
+\AtBeginEnvironment{theindex}{\let\twocolumn\SurvIC@indexsingle}
+\newcommand{\SurvIC@indexsingle}[1][]{\onecolumn #1}
+\makeatother
+
+\newcommand{\SurvICExternalHelp}[2]{%
+  \begingroup
+  \edef\SurvICHelpUrl{\detokenize{#1}}%
+  \expandafter\href\expandafter{\SurvICHelpUrl}{#2}%
+  \endgroup}
+% Keep cross-references clickable while indexing topics and aliases.
+\providecommand{\LinkB}[2]{\hyperlink{Rfn.#2}{#1}}
+\renewcommand{\today}{}

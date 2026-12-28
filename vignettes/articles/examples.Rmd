@@ -1,0 +1,50 @@
+---
+title: "Examples and reproducible data"
+---
+
+## Try a complete analysis
+
+Start with [Getting Started](survic-introduction.html) for a short analysis
+that uses only the package and its required dependencies. The four
+[vignettes](index.html) develop the estimation, comparison, regression
+and imputation workflows. The
+[first PH and AFT fits](survic-introduction.html#add-covariates) compare
+one additional positive lymph node at fixed hormone therapy allocation.
+
+[Download the demonstration script](../downloads/SurvIC_examples_simple.R).
+The first regression block uses `bcSynthetic` and runs with SurvIC and
+its required dependencies. It also draws identification regions by tumour grade, demonstrates
+complete-case selection and prints confidence limits with diagnostics.
+The later breast cosmesis application loads
+its data from the optional package MLEcens at run time.
+The `x2 = 100` code is mapped to an unbounded right endpoint. Treatment
+codes distinguish radiotherapy alone from radiotherapy with chemotherapy.
+Boosted imputation requires XGBoost. With **icenReg** installed, the
+script compares the Turnbull, PH and Weibull AFT fits with the respective
+implementations of [Anderson-Bergman (2017)](https://doi.org/10.18637/jss.v081.i12).
+The optional comparisons use the same recoded intervals.
+
+## Teaching data and reproduction
+
+[bcSynthetic](../reference/bcSynthetic.html) contains observed windows from
+a fictional cohort. [bcSyntheticTruth](../reference/bcSyntheticTruth.html)
+contains simulated event times for evaluation after model fitting and
+imputation. Link the objects by subject ID. Keep the true event times
+outside the fitting and imputation datasets.
+
+[Download the generator](../downloads/generate-bcSynthetic.R). The generator
+uses base R and stats, a fixed seed and no clinical input files. Run it in a
+directory where you want to save the generated objects.
+
+```sh
+Rscript generate-bcSynthetic.R output-directory
+```
+
+## Breast cosmesis
+
+The [MLEcens data documentation](https://cran.r-project.org/web/packages/MLEcens/refman/MLEcens.html#cosmesis)
+describes the retrospective study and cites Finkelstein and Wolfe (1985).
+The estimation and regression vignettes use aggregate analyses when MLEcens
+is installed, with synthetic alternatives when it is absent. The
+[imputation vignette](survic-imputation.html) displays individual windows
+from the simulated cohort.
